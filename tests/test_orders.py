@@ -20,7 +20,6 @@ from ssm3.orders import (
     load_tasks,
     planner_order,
     validate_order,
-    validate_outcome,
     validate_task,
 )
 
@@ -38,7 +37,7 @@ def test_examples(data):
     assert {t['expected_outcome'] for t in tasks.values()} == {'done', 'ask', 'refuse'}
     for task in tasks.values():
         assert task['target']
-        validate_outcome(task, task['initial_state'], cap)
+        assert validate_task(task, cap) == task
         if task['expected_outcome'] == 'refuse':
             assert task['target'] != task['expected_tray']['slots'] == task['initial_state']['slots']
         else:
@@ -338,3 +337,18 @@ def test_ambiguous_done_file_with_start_state_is_rejected(data, tmp_path):
     path.write_text(json.dumps({task['order_id']: task}), encoding='utf-8')
     with pytest.raises(ValueError, match='done task is ambiguous'):
         load_tasks(path, cap)
+
+
+@pytest.mark.parametrize('text', ['Put the red brick in slot 1.', 'Put the red brick in the tray.'])
+def test_answer_must_add_selected_part(data, text):
+    cap, tasks = data
+    task = copy.deepcopy(tasks['ASK-01'])
+    task['text'] = text
+    task['initial_state']['slots']['SLOT_1'] = ['BRICK_2X4_RED']
+    task['target']['SLOT_1'] = ['BRICK_2X4_RED', 'BRICK_2X2_RED']
+    task['expected_tray']['slots'] = copy.deepcopy(task['target'])
+    task['operator_answers'] = ['2x4']
+    with pytest.raises(ValueError, match='contradicts the target'):
+        validate_task(task, cap)
+    task['operator_answers'] = ['2x2']
+    assert validate_task(task, cap) == task

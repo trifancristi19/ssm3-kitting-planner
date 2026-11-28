@@ -91,7 +91,7 @@ def _read(path):
 
 
 def load_order(path, capability, recipes=None):
-    """Read a standalone DD23 order JSON object."""
+    """Read a standalone DD23 order JSON object. Invalid refusal targets need a task file."""
     return validate_order(_read(path), capability, recipes)
 
 
@@ -130,7 +130,7 @@ def _validate_state(state, capability):
              'unknown arm position')
 
 
-def validate_outcome(task, state, capability, target=None):
+def _validate_outcome(task, state, capability, target):
     """Check the text and answers using the same order check as the orchestrator.
 
     The resolved part must agree with the named slot in the structured target.
@@ -143,7 +143,6 @@ def validate_outcome(task, state, capability, target=None):
         _require(unclear is None, f'{outcome} task is ambiguous: {unclear}')
         return
     _require(unclear is not None, 'ask task does not trigger an ambiguity question')
-    target = task['target'] if target is None else target
     supplied = {}
     for answer in answers:
         _require(unclear is not None, 'unused operator answer')
@@ -152,14 +151,12 @@ def validate_outcome(task, state, capability, target=None):
         part, source, destination = answer_selection(task['text'], state, capability, number, answer)
         _require(part is not None, 'operator answer did not settle the question')
         if destination is not None:
-            agrees = part in target[destination]
+            agrees = target[destination].count(part) > state['slots'][destination].count(part)
         elif source is not None:
             agrees = True  # A removal is checked against the source below.
         else:
-            # If the text names no slot, only a changed slot (or a no-op tray) can
-            # support the answer. An unrelated unchanged slot is not evidence.
-            changed = [slot for slot in target if target[slot] != state['slots'][slot]]
-            agrees = any(part in target[slot] for slot in changed or target)
+            # Without a named destination, the selected part must be added somewhere.
+            agrees = any(target[slot].count(part) > state['slots'][slot].count(part) for slot in target)
         if source is not None:
             agrees = agrees and state['slots'][source].count(part) > target[source].count(part)
         _require(agrees, f'operator answer {answer!r} selects {part}, which contradicts the target')
@@ -210,7 +207,7 @@ def validate_task(task, capability, recipes=None, initial_state=None):
             _require(tray['return'] == state['return'], 'refuse task must leave return unchanged')
     else:
         _require(violation is None, f'{outcome} target breaks a rule: {violation}')
-    validate_outcome(task, state, capability, target)
+    _validate_outcome(task, state, capability, target)
     return task
 
 
