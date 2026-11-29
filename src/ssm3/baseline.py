@@ -105,7 +105,7 @@ def plan_from_order(order, state, capability, recipes=None):
     if kit_id:
         layout = recipe(kit_id, recipes)
         if target and target != layout:
-            wrong = [slot for slot in layout if target.get(slot) != layout[slot]]
+            wrong = sorted(slot for slot in set(layout) | set(target) if target.get(slot) != layout.get(slot))
             raise ValueError(f"Order {order.get('order_id')}: the target is not the recipe of {kit_id} "
                              f"in {', '.join(wrong) or 'its slots'}")
         target = layout
