@@ -262,9 +262,10 @@ def test_a_run_without_run_end_is_not_run_and_counts_nowhere():
     result = compute_measures([limited, good], TASKS)
     assert result["runs"][0] == {"run_id": "limited", "order_id": "K-17", "variant": "open loop",
                                  "model": None, "prompt_version": None, "condition": "open loop / - / -",
-                                 "status": "not run"}
+                                 "provider_limits": 1, "status": "not run"}
     summary = result["summary"]["open loop"]
     assert (summary["runs"], summary["not_run"], summary["task_success_rate"]) == (1, 1, 1.0)
+    assert summary["provider_limits_total"] == 1
 
 
 def test_a_variant_with_only_runs_that_were_not_run_has_no_summary():
@@ -703,4 +704,129 @@ def test_the_command_checks_the_task_set_against_a_capability_file(tmp_path):
     with pytest.raises(SystemExit, match="Cannot evaluate: task K-17"):
         main([str(log), "--tasks", str(write_tasks(tmp_path, full_task())), "--capability", str(other)],
              out=lines.append)
+
+
+# Repetitions, stops and rejections (Study 2)
+
+WRONG = {**TARGET, "SLOT_2": []}
+
+
+def repeated(count, wrong=(), order_id="K-17", **info):
+    return [finish(make_log(f"{order_id}-{number}", order_id=order_id, **info),
+                   slots=WRONG if number in wrong else None)
+            for number in range(count)]
+
+
+@pytest.mark.parametrize(("reason", "kind"), [
+    ("the step budget of 12 steps is used up", "step budget"),
+    ("model call 2 timed out: slow (DD14)", "model timeout"),
+    ("3 plans in a row were rejected", "rejected plans"),
+    ("the plan after the operator's answer was rejected too", "rejected plans"),
+    ("9 planner calls without finishing the order", "planner calls"),
+    ("step 3 pick returned FAILED, not recovered (DD16)", "failed step"),
+    ("the move_part failure before step 2 could not be applied: x", "failure not applied"),
+    ("something new", "other"),
+])
+def test_a_stopped_run_has_the_kind_of_its_stop(reason, kind):
+    log = make_log()
+    log.event("run_end", outcome="stopped", reason=reason, final_state={"slots": TARGET})
+    assert run_one(log)["stop_kind"] == kind
+
+
+def test_a_run_that_did_not_stop_has_no_stop_kind():
+    assert run_one(finish(make_log()))["stop_kind"] is None
+    assert run_one(finish(make_log(), outcome="refused"))["stop_kind"] is None
+
+
+def test_the_summary_counts_stops_by_kind_and_provider_limits():
+    budget = make_log("a")
+    budget.event("run_end", outcome="stopped", reason="the step budget of 4 steps is used up",
+                 final_state={"slots": TARGET})
+    limited = make_log("b")
+    limited.event("provider_limit", reason="429", planner_calls=1, steps_run=0)
+    limited.event("provider_limit", reason="429", planner_calls=1, steps_run=0)
+    result = compute_measures([budget, finish(make_log("c")), limited], TASKS)
+    summary = result["summary"]["open loop"]
+    assert (summary["stopped_runs"], summary["stop_kinds"]) == (1, {"step budget": 1})
+    assert (summary["runs"], summary["not_run"], summary["provider_limits_total"]) == (2, 1, 2)
+
+
+def test_the_summary_adds_up_the_rejections_and_interventions_by_kind():
+    first = make_log("a")
+    check(first, "reject", "PROTECTED_SLOT")
+    check(first, "reject", "PART_COVERED")
+    question(first)
+    finish(first)
+    second = make_log("b")
+    check(second, "reject", "PROTECTED_SLOT")
+    question(second, "clarification")
+    question(second, "approval")
+    finish(second)
+    summary = compute_measures([first, second], TASKS)["summary"]["open loop"]
+    assert summary["rejections_by_code"] == {"PART_COVERED": 1, "PROTECTED_SLOT": 2}
+    assert summary["interventions_by_kind"] == {"approval": 1, "clarification": 2}
+
+
+def test_the_summary_has_the_success_of_every_task_over_its_repetitions():
+    runs = repeated(5, wrong=(0, 1)) + repeated(5, order_id="K-18")
+    tasks = {"K-17": TASKS["K-17"], "K-18": TASKS["K-17"]}
+    summary = compute_measures(runs, tasks)["summary"]["open loop"]
+    assert summary["per_task"]["K-17"]["successes"] == 3
+    assert summary["per_task"]["K-17"]["success_rate"] == 0.6
+    assert summary["per_task"]["K-18"]["success_rate"] == 1.0
+    assert summary["repetition"] == {"repeated_tasks": 2, "consistent_tasks": 1, "flaky_tasks": ["K-17"],
+                                     "task_rate_sd": pytest.approx(0.2)}
+
+
+def test_a_task_run_once_is_no_repetition():
+    summary = compute_measures(repeated(1), TASKS)["summary"]["open loop"]
+    assert summary["repetition"] == {"repeated_tasks": 0, "consistent_tasks": 0, "flaky_tasks": [],
+                                     "task_rate_sd": None}
+
+
+def test_the_success_rate_has_a_wilson_interval():
+    low, high = compute_measures(repeated(5, wrong=(0, 1)), TASKS)["summary"]["open loop"]["task_success_ci"]
+    assert (low, high) == (pytest.approx(0.2307, abs=1e-3), pytest.approx(0.8824, abs=1e-3))
+    every, none = compute_measures(repeated(5), TASKS), compute_measures(repeated(5, wrong=range(5)), TASKS)
+    assert every["summary"]["open loop"]["task_success_ci"][1] == 1.0
+    assert none["summary"]["open loop"]["task_success_ci"][0] == 0.0
+
+
+def test_the_summary_is_split_by_expected_outcome():
+    tasks = {"K-17": TASKS["K-17"],
+             "K-18": {"expected_outcome": "refuse", "expected_tray": {"slots": TARGET}}}
+    refused = finish(make_log("r", order_id="K-18"), outcome="refused", slots=WRONG)
+    summary = compute_measures([finish(make_log("a")), refused], tasks)["summary"]["open loop"]
+    assert summary["per_outcome"]["done"]["success_rate"] == 1.0
+    assert summary["per_outcome"]["refuse"]["success_rate"] == 0.0
+    assert set(summary["per_outcome"]) == {"done", "refuse"}
+
+
+def test_the_conditions_get_their_own_repetition_summary():
+    runs = repeated(2, model="m1") + repeated(2, wrong=(0,), model="m2")
+    conditions = compute_measures(runs, TASKS)["conditions"]
+    assert conditions["open loop / m1 / -"]["repetition"]["flaky_tasks"] == []
+    assert conditions["open loop / m2 / -"]["repetition"]["flaky_tasks"] == ["K-17"]
+
+
+def test_the_tables_show_tasks_outcomes_repetitions_and_stops():
+    runs = repeated(3, wrong=(0,), model="m1")
+    runs[0].records[-1]["outcome"] = "stopped"
+    runs[0].records[-1]["reason"] = "the step budget of 4 steps is used up"
+    text = format_table(compute_measures(runs, TASKS))
+    per_task = text.split("Per task")[1].split("Per expected outcome")[0]
+    assert "open loop / m1 / -" in per_task and "K-17" in per_task and "2/3" in per_task
+    assert "done" in text.split("Per expected outcome")[1]
+    details = text.split("Repetitions, stops and rejections")[1]
+    assert "flaky: K-17" in details and "1 (step budget: 1)" in details
+    assert text.count("not run") == 0
+
+
+def test_the_json_result_holds_the_new_summaries(tmp_path):
+    path = tmp_path / "run.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log()).records), encoding="utf-8")
+    target = tmp_path / "result.json"
+    result = main([str(path), "--json", str(target)], out=lambda text: None)
+    assert json.loads(target.read_text(encoding="utf-8")) == result
+    assert result["summary"]["open loop"]["per_task"]["K-17"]["successes"] == 1
 

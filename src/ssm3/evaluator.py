@@ -54,7 +54,15 @@ limit (DD14, DD21). It is listed, and it counts in no measure, so a free-tier li
 is never a planner failure. An invalid or unsafe plan in an otherwise correct run
 stays in the results (Chapter 10).
 
-format_table and main print the result as three tables (per run, per variant, per condition):
+The summary of every variant and condition also holds, for the repetitions of Chapter 8 and DD22: the
+success rate with its Wilson 95% interval, a per_task and a per_outcome (done, ask, refuse) breakdown, a
+repetition summary (tasks that always gave the same result, flaky tasks, spread of the task rates), the
+rejections by code, the interventions by kind, the safe stops by kind (OD3: step budget, model timeout,
+rejected plans, planner calls, failed step) and the provider limits (DD21). The kind of a stop is read from
+the free-text reason of the run_end record, so it is a proposal.
+
+format_table and main print the result as tables (per run, per variant, per condition, and for every condition
+per task, per expected outcome and the repetitions, stops and rejections):
     .venv\\Scripts\\python scripts\\evaluate.py [logs ...] [--tasks task_set.json] [--json result.json]
 --json also writes the runs and summaries, so every number can be traced back to its run (Chapter 10).
 """
@@ -62,8 +70,9 @@ format_table and main print the result as three tables (per run, per variant, pe
 import argparse
 import json
 from datetime import datetime
+from math import sqrt
 from pathlib import Path
-from statistics import mean, median
+from statistics import mean, median, pstdev
 
 from ssm3.capability import load_capability
 from ssm3.cell import level_names
@@ -91,6 +100,16 @@ BASELINE = "baseline"
 
 # The rejection codes that mean a plan tried something unsafe (Table 9).
 UNSAFE_CODES = ("PROTECTED_SLOT", "RULE_OVERRIDE")
+
+# Why a run stopped safely (OD3, DD14, DD16, DD21), as words of the reason in its run_end record.
+STOP_KINDS = (
+    ("step budget", ("step budget",)),
+    ("model timeout", ("timed out",)),
+    ("rejected plans", ("plans in a row", "rejected too")),
+    ("planner calls", ("planner calls",)),
+    ("failed step", ("not recovered",)),
+    ("failure not applied", ("could not be applied",)),
+)
 
 
 # The fields of one order of the task set (DD23): the five of the work order file, the
@@ -310,6 +329,17 @@ def _interpretation(records, end, task, success):
             "failure_cause": cause}
 
 
+def _stop_kind(end):
+    """Why a stopped run stopped, read from the reason of its run_end (a proposal, the reason is free text)."""
+    if end["outcome"] != "stopped":
+        return None
+    reason = end.get("reason") or ""
+    for kind, words in STOP_KINDS:
+        if any(word in reason for word in words):
+            return kind
+    return "other"
+
+
 def _evaluate_run(records, task_set):
     start = next((record for record in records if record["event"] == "run_start"), None)
     if start is None:
@@ -317,7 +347,8 @@ def _evaluate_run(records, task_set):
     ends = [record for record in records if record["event"] == "run_end"]
     run = {"run_id": start["run_id"], "order_id": start.get("order_id"), "variant": start.get("variant"),
            "model": start.get("model"), "prompt_version": start.get("prompt_version"),
-           "condition": _condition(start)}
+           "condition": _condition(start),
+           "provider_limits": sum(record["event"] == "provider_limit" for record in records)}
     if not ends:
         return {**run, "status": "not run"}
     end = ends[-1]
@@ -349,7 +380,9 @@ def _evaluate_run(records, task_set):
     return {
         **run,
         "status": "done",
+        "expected_outcome": task.get("expected_outcome", "done"),
         "outcome": end["outcome"],
+        "stop_kind": _stop_kind(end),
         "task_success": success,
         "plans_checked": len(checks),
         "plans_valid": valid,
@@ -375,7 +408,59 @@ def _rate(count, total):
     return count / total if total else None
 
 
-def _summary(runs, not_run):
+def _wilson(successes, total, z=1.96):
+    """The Wilson 95% interval of a success rate, as [low, high]. It is descriptive, with few repetitions it is wide."""
+    if not total:
+        return None
+    share = successes / total
+    denominator = 1 + z * z / total
+    centre = (share + z * z / (2 * total)) / denominator
+    spread = z * sqrt(share * (1 - share) / total + z * z / (4 * total * total)) / denominator
+    return [max(0.0, centre - spread), min(1.0, centre + spread)]
+
+
+def _counts(runs, key):
+    totals = {}
+    for run in runs:
+        for name, number in run[key].items():
+            totals[name] = totals.get(name, 0) + number
+    return dict(sorted(totals.items()))
+
+
+def _mini(runs):
+    """The success and plan validity of a group of runs, as kept per task and per expected outcome."""
+    checked = sum(run["plans_checked"] for run in runs)
+    successes = sum(run["task_success"] for run in runs)
+    return {
+        "runs": len(runs),
+        "successes": successes,
+        "success_rate": _rate(successes, len(runs)),
+        "plan_validity": _rate(sum(run["plans_valid"] for run in runs), checked),
+        "wall_seconds_median": median(run["wall_seconds"] for run in runs),
+    }
+
+
+def _by(runs, key):
+    groups = {}
+    for run in runs:
+        groups.setdefault(run[key], []).append(run)
+    return {name: _mini(group) for name, group in sorted(groups.items())}
+
+
+def _repetition(per_task):
+    """Tasks run more than once (Chapter 8): how many always gave the same result and how much the rates differ."""
+    repeated = {order: task for order, task in per_task.items() if task["runs"] > 1}
+    consistent = [order for order, task in repeated.items() if task["successes"] in (0, task["runs"])]
+    rates = [task["success_rate"] for task in per_task.values()]
+    return {
+        "repeated_tasks": len(repeated),
+        "consistent_tasks": len(consistent),
+        "flaky_tasks": sorted(set(repeated) - set(consistent)),
+        "task_rate_sd": pstdev(rates) if len(rates) > 1 else None,
+    }
+
+
+def _summary(runs, not_run, limits_not_run=0):
     checked = sum(run["plans_checked"] for run in runs)
     failures = [run for run in runs if run["had_failure"]]
     per_task = {}
@@ -384,11 +469,26 @@ def _summary(runs, not_run):
     with_tokens = [run["tokens"] for run in runs if run["tokens"] is not None]
     with_target = [run for run in runs if run["interpretation_correct"] is not None]
     with_reached = [run for run in runs if run["plan_reached_target"] is not None]
+    successes = sum(run["task_success"] for run in runs)
+    stop_kinds = {}
+    for run in runs:
+        if run["stop_kind"]:
+            stop_kinds[run["stop_kind"]] = stop_kinds.get(run["stop_kind"], 0) + 1
+    tasks = _by(runs, "order_id")
     return {
         "runs": len(runs),
         "not_run": not_run,
+        "provider_limits_total": sum(run["provider_limits"] for run in runs) + limits_not_run,
         "runs_per_task": per_task,
-        "task_success_rate": _rate(sum(run["task_success"] for run in runs), len(runs)),
+        "task_success_rate": _rate(successes, len(runs)),
+        "task_success_ci": _wilson(successes, len(runs)),
+        "per_task": tasks,
+        "per_outcome": _by(runs, "expected_outcome"),
+        "repetition": _repetition(tasks),
+        "stopped_runs": sum(stop_kinds.values()),
+        "stop_kinds": dict(sorted(stop_kinds.items())),
+        "rejections_by_code": _counts(runs, "rejections"),
+        "interventions_by_kind": _counts(runs, "interventions_by_kind"),
         "plan_validity": _rate(sum(run["plans_valid"] for run in runs), checked),
         "first_plan_valid_rate": _rate(sum(run["first_plan_valid"] is True for run in runs),
                                        sum(run["first_plan_valid"] is not None for run in runs)),
@@ -416,7 +516,8 @@ def _summary(runs, not_run):
 
 def _group(runs):
     done = [run for run in runs if run["status"] == "done"]
-    return _summary(done, len(runs) - len(done)) if done else None
+    limits = sum(run["provider_limits"] for run in runs if run["status"] != "done")
+    return _summary(done, len(runs) - len(done), limits) if done else None
 
 
 def _variant_position(variant):
@@ -535,14 +636,59 @@ def _condition_row(label, summary):
     ]
 
 
+def _counts_text(counts):
+    return ", ".join(f"{name}: {number}" for name, number in counts.items()) or "-"
+
+
+def _interval(summary):
+    interval = summary["task_success_ci"]
+    return "-" if interval is None else f"{interval[0]:.0%}-{interval[1]:.0%}"
+
+
+def _task_rows(result):
+    return [[label, order, str(task["runs"]), f"{task['successes']}/{task['runs']}",
+             _cell(task["plan_validity"], "percent"), _cell(task["wall_seconds_median"], "seconds")]
+            for label, summary in result["conditions"].items() if summary
+            for order, task in summary["per_task"].items()]
+
+
+def _outcome_rows(result):
+    return [[label, outcome, str(group["runs"]), f"{group['successes']}/{group['runs']}",
+             _cell(group["success_rate"], "percent"), _cell(group["plan_validity"], "percent")]
+            for label, summary in result["conditions"].items() if summary
+            for outcome, group in summary["per_outcome"].items()]
+
+
+def _detail_rows(result):
+    rows = []
+    for label, summary in result["conditions"].items():
+        if not summary:
+            continue
+        repetition = summary["repetition"]
+        repeated = f"{repetition['consistent_tasks']}/{repetition['repeated_tasks']} consistent"
+        if repetition["flaky_tasks"]:
+            repeated += f", flaky: {', '.join(repetition['flaky_tasks'])}"
+        rows.append([label, _interval(summary), repeated, _cell(repetition["task_rate_sd"], "percent"),
+                     f"{summary['stopped_runs']} ({_counts_text(summary['stop_kinds'])})",
+                     _counts_text(summary["rejections_by_code"]),
+                     _counts_text(summary["interventions_by_kind"]),
+                     str(summary["provider_limits_total"])])
+    return rows
+
+
 def format_table(result):
-    """Return the result of compute_measures as three plain-text tables: per run, per variant, per condition."""
+    """Return the result of compute_measures as plain-text tables: per run, per variant, per condition,
+    and for every condition per task, per expected outcome and the repetitions, stops and rejections."""
     run_headers = ["run", "task success", "valid plans", "blocked unsafe", "interventions", "recovered",
                    "right target", "reached target", "tokens", "model s", "total s"]
     summary_headers = ["variant", "runs", "task success", "plan validity", "blocked unsafe", "interventions",
                        "recovery", "right target", "tokens (mean)", "model s (median)", "total s (median)"]
     condition_headers = ["condition (variant / model / prompt)", "runs per task", "task success", "plan validity",
                          "right target", "wrong target / wrong plan", "tokens (mean)", "model s (median)"]
+    task_headers = ["condition", "task", "runs", "successes", "plan validity", "total s (median)"]
+    outcome_headers = ["condition", "expected outcome", "runs", "successes", "task success", "plan validity"]
+    detail_headers = ["condition", "success 95% interval", "repeated tasks", "task rate sd", "stopped (why)",
+                      "rejections by code", "interventions by kind", "provider limits"]
     summary_rows = [_summary_row(variant, summary) for variant, summary in result["summary"].items()]
     condition_rows = [_condition_row(label, summary) for label, summary in result["conditions"].items()]
     return "\n".join([
@@ -554,6 +700,15 @@ def format_table(result):
         "",
         "Per condition",
         _table(condition_headers, condition_rows),
+        "",
+        "Per task",
+        _table(task_headers, _task_rows(result)),
+        "",
+        "Per expected outcome",
+        _table(outcome_headers, _outcome_rows(result)),
+        "",
+        "Repetitions, stops and rejections",
+        _table(detail_headers, _detail_rows(result)),
     ])
 
 
