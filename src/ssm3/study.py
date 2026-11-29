@@ -207,9 +207,10 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
         manifest.append(entry)
         out(f"{task_id:<12} {approach:<12} {condition:<8} rep {rep}: {entry['status']}, "
             f"{entry['outcome'] or '-'}" + (f" ({entry['attempts']} attempts)" if entry["attempts"] > 1 else ""))
-    with (log_dir / "manifest.jsonl").open("a", encoding="utf-8") as file:
-        for entry in manifest:
-            file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    # manifest.json, not .jsonl, so "*.jsonl" in the folder matches only run logs (for scripts/evaluate.py).
+    path = log_dir / "manifest.json"
+    earlier = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    path.write_text(json.dumps(earlier + manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -274,7 +275,7 @@ def main(argv=None, out=print, sleep=time.sleep):
     log_dir = Path(args.log_dir) if args.log_dir else DEFAULT_LOG_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
     manifest = run_study(tasks, capability, approaches=approaches, conditions=args.conditions, reps=args.reps,
                          log_dir=log_dir, make_planner=make_planner, info=info, out=out)
-    out(f"Run logs and manifest.jsonl are in {log_dir.resolve()}")
+    out(f"Run logs and manifest.json are in {log_dir.resolve()}")
     result = evaluate(manifest, tasks)
     if result:
         out(format_table(result))

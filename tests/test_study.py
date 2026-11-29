@@ -65,7 +65,9 @@ def test_every_task_runs_with_every_approach_and_repetition(tasks, capability, t
         assert entry["outcome"] == expected, entry
     names = [Path(path).name for e in manifest for path in e["logs"]]
     assert len(names) == len(set(names)) == len(manifest)
-    assert (tmp_path / "manifest.jsonl").exists()
+    # Only the run logs end in .jsonl, so scripts/evaluate.py can take every *.jsonl of the folder.
+    assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == manifest
+    assert len(list(tmp_path.glob("*.jsonl"))) == len(manifest)
 
 
 def test_the_baseline_builds_done_and_ask_tasks_and_refuses_refuse_tasks(tasks, capability, tmp_path):
@@ -197,7 +199,7 @@ def test_the_command_line_needs_yes_before_any_model_call(monkeypatch, tmp_path)
     lines = []
     assert study.main(["--reps", "1", "--log-dir", str(tmp_path)], out=lines.append) == []
     assert "at most" in lines[0] and "--yes" in lines[1]
-    assert not (tmp_path / "manifest.jsonl").exists()
+    assert not (tmp_path / "manifest.json").exists()
 
 
 def test_the_command_line_runs_the_baseline_only(tmp_path):
