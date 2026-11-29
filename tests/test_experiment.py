@@ -83,7 +83,7 @@ def test_llm_logs_hold_the_model_and_the_prompt_version(tmp_path, monkeypatch, w
     run_main(tmp_path, "--reps", "1", "--delay", "0")
     start = read_log(next(tmp_path.glob("demo-exp-closed-loop-clean-*.jsonl")))[0]
     assert (start["model"], start["prompt_version"], start["planner"]) == ("openai/gpt-oss-120b", "S2-P3", "llm")
-    assert start["order_id"] == "K-17" and start["initial_state"]["slots"]["SLOT_2"] == ["SPACER_SHORT"]
+    assert start["order_id"] == "K-17" and start["initial_state"]["slots"]["SLOT_2"] == ["BRICK_2X2_RED"]
     assert SENTINEL not in start["settings"].values()
 
 

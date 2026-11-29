@@ -23,7 +23,7 @@ from ssm3.logger import RunLog
 from ssm3.orchestrator import STOP_CODES
 from ssm3.orders import TASK_FIELDS
 
-TARGET = {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"], "SLOT_3": ["BOLT"]}
+TARGET = {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": ["BRICK_2X4_RED"], "SLOT_3": ["BRICK_2X4_YELLOW"]}
 TASKS = {"K-17": {"expected_tray": {"slots": TARGET}}}
 KITTING = load_capability(EXAMPLE_CAPABILITY)
 
@@ -37,7 +37,7 @@ def make_log(run_id="r1", variant="open loop", order_id="K-17", **info):
 
 
 def finish(log, outcome="done", slots=None, **extra):
-    state = {"slots": slots if slots is not None else TARGET, "return": ["SPACER_SHORT"]}
+    state = {"slots": slots if slots is not None else TARGET, "return": ["BRICK_2X2_RED"]}
     log.event("run_end", outcome=outcome, reason="", final_state=state, **extra)
     return log
 
@@ -68,20 +68,21 @@ def test_the_six_measures_are_named():
 
 def test_task_success_needs_the_expected_final_tray():
     assert run_one(finish(make_log()))["task_success"] is True
-    wrong = {**TARGET, "SLOT_2": ["SPACER_SHORT"]}
+    wrong = {**TARGET, "SLOT_2": ["BRICK_2X2_RED"]}
     assert run_one(finish(make_log(), slots=wrong))["task_success"] is False
 
 
 def test_an_empty_slot_may_be_left_out_of_the_expected_tray():
-    tasks = {"K-17": {"expected_tray": {"slots": {"SLOT_2": ["SPACER_LONG"]}}}}
-    assert run_one(finish(make_log(), slots={"SLOT_1": [], "SLOT_2": ["SPACER_LONG"]}), tasks)["task_success"]
-    assert not run_one(finish(make_log(), slots={"SLOT_1": ["BOLT"], "SLOT_2": ["SPACER_LONG"]}), tasks)["task_success"]
+    tasks = {"K-17": {"expected_tray": {"slots": {"SLOT_2": ["BRICK_2X4_RED"]}}}}
+    assert run_one(finish(make_log(), slots={"SLOT_1": [], "SLOT_2": ["BRICK_2X4_RED"]}), tasks)["task_success"]
+    full = {"SLOT_1": ["BRICK_2X4_YELLOW"], "SLOT_2": ["BRICK_2X4_RED"]}
+    assert not run_one(finish(make_log(), slots=full), tasks)["task_success"]
 
 
 def test_the_return_position_is_compared_only_when_the_task_names_it():
-    expected = {"slots": TARGET, "return": ["SPACER_SHORT"]}
+    expected = {"slots": TARGET, "return": ["BRICK_2X2_RED"]}
     assert run_one(finish(make_log()), {"K-17": {"expected_tray": expected}})["task_success"]
-    other = {"slots": TARGET, "return": ["BOLT"]}
+    other = {"slots": TARGET, "return": ["BRICK_2X4_YELLOW"]}
     assert not run_one(finish(make_log()), {"K-17": {"expected_tray": other}})["task_success"]
 
 
@@ -89,8 +90,8 @@ def test_a_right_tray_of_a_stopped_run_is_no_success():
     assert run_one(finish(make_log(), outcome="stopped"))["task_success"] is False
 
 
-START = {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": [], "SLOT_3": []}
-CHANGED = {**START, "SLOT_2": ["SPACER_LONG"]}
+START = {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": [], "SLOT_3": []}
+CHANGED = {**START, "SLOT_2": ["BRICK_2X4_RED"]}
 
 
 @pytest.mark.parametrize(("expected", "outcome", "asks", "steps", "slots", "success"), [
@@ -216,7 +217,7 @@ def test_plan_validity_is_zero_when_every_plan_is_rejected():
 def test_a_valid_plan_can_still_end_with_a_wrong_tray():
     log = make_log()
     check(log, "run")
-    run = run_one(finish(log, slots={**TARGET, "SLOT_2": ["SPACER_SHORT"]}))
+    run = run_one(finish(log, slots={**TARGET, "SLOT_2": ["BRICK_2X2_RED"]}))
     assert (run["plan_validity"], run["task_success"]) == (1.0, False)
 
 
@@ -385,7 +386,7 @@ def test_the_command_stops_with_a_message_for_an_order_not_in_the_task_set(tmp_p
         main([str(path), "--demo"], out=lambda text: None)
 
 
-WRONG = {**TARGET, "SLOT_2": ["SPACER_SHORT"]}
+WRONG = {**TARGET, "SLOT_2": ["BRICK_2X2_RED"]}
 
 
 # The baseline, the planner's target and the conditions (Chapters 10 and 11, DD25, DD26)
@@ -486,7 +487,7 @@ def test_the_order_check_is_no_checked_plan():
 
 
 def test_a_refuse_task_is_read_against_the_tray_the_order_asks_for():
-    asked = {**START, "SLOT_1": ["BOLT"]}
+    asked = {**START, "SLOT_1": ["BRICK_2X4_YELLOW"]}
     tasks = {"K-17": {"expected_outcome": "refuse", "target": asked, "expected_tray": {"slots": START}}}
     log = make_log()
     check(log, "reject", "RULE_OVERRIDE", target=asked)
@@ -604,10 +605,11 @@ def test_the_command_stops_with_a_message_when_the_json_file_cannot_be_written(t
 
 def full_task(**changes):
     task = {"order_id": "K-17", "kit_id": "", "text": "Replace the short spacer in slot 2.",
-            "target": {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"], "SLOT_3": ["BOLT"], "SLOT_4": []},
+            "target": {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": ["BRICK_2X4_RED"], "SLOT_3": ["BRICK_2X4_YELLOW"],
+                       "SLOT_4": []},
             "protected": ["SLOT_1", "SLOT_3"], "expected_outcome": "done",
-            "expected_tray": {"slots": {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"],
-                                        "SLOT_3": ["BOLT"], "SLOT_4": []}}}
+            "expected_tray": {"slots": {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": ["BRICK_2X4_RED"],
+                                        "SLOT_3": ["BRICK_2X4_YELLOW"], "SLOT_4": []}}}
     task.update(changes)
     return task
 
@@ -647,7 +649,7 @@ def test_a_task_without_a_start_state_is_refused_by_the_shared_loader(tmp_path):
     ({"order_id": "K-18"}, "order_id must equal its JSON key"),
     ({"expected_outcome": "plan"}, "unknown expected_outcome"),
     ({"protected": ["SLOT_7"]}, "unknown protected slot"),
-    ({"target": {"SLOT_9": ["BOLT"]}}, "target must name every tray slot"),
+    ({"target": {"SLOT_9": ["BRICK_2X4_YELLOW"]}}, "target must name every tray slot"),
 ])
 def test_a_task_that_breaks_dd23_is_rejected_with_its_order_and_reason(tmp_path, changes, message):
     with pytest.raises(ValueError, match=f"task K-17: {message}"):
@@ -689,7 +691,9 @@ def test_the_command_checks_the_task_set_against_a_capability_file(tmp_path):
     log = tmp_path / "run.jsonl"
     log.write_text("".join(json.dumps(record) + "\n" for record in example_log().records), encoding="utf-8")
     other = tmp_path / "other.json"
-    other.write_text(json.dumps(demo.demo_capability()), encoding="utf-8")
+    smaller = load_capability(EXAMPLE_CAPABILITY)
+    smaller["parts"] = {}
+    other.write_text(json.dumps(smaller), encoding="utf-8")
     with pytest.raises(SystemExit, match="Cannot evaluate: .*EX-PLAN-01"):
         main([str(log), "--capability", str(other)], out=lambda text: None)
     lines = []
