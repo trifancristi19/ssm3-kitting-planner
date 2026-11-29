@@ -35,7 +35,7 @@ from ssm3.baseline import plan_from_layout
 from ssm3.cell import SimulatedCell
 from ssm3.console import ScriptedOperator
 from ssm3.demo import ROOT, chapter_13_state, demo_capability, paced, plan_from_state
-from ssm3.evaluator import DEFAULT_TASK_SET, compute_measures, format_table, load_task_set
+from ssm3.evaluator import DEFAULT_TASK_SET, compute_measures, format_table, load_demo_task_set
 from ssm3.logger import RunLog
 from ssm3.orchestrator import run_order, run_with_provider_repeats
 
@@ -140,7 +140,7 @@ def main(argv=None, out=print, sleep=time.sleep):
     if args.reps < 1:
         raise SystemExit("--reps must be at least 1")
     try:
-        task_set = load_task_set(args.tasks)
+        task_set = load_demo_task_set(args.tasks)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Cannot read the task set: {error}") from error
     if args.task != "K-17" or args.task not in task_set:

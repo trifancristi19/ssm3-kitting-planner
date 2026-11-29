@@ -11,7 +11,9 @@ of the work order file and the expected result,
 base up]}), "protected" ([slots]),
  "expected_outcome": "done" | "ask" | "refuse" (DD23, default "done" in compute_measures),
  "expected_tray": {"slots": {slot: [parts from the base up]}, "return": [parts] (optional)}}.
-load_task_set reads such a file and checks it. For an ask task the expected tray is
+load_task_set reads such a file with the one loader of the task format, orders.load_tasks, which the runner
+uses too, and keeps the seven fields (orders.evaluator_task). The operator_answers and the initial_state
+of a task are for the runner, so the same file serves both. For an ask task the expected tray is
 the tray after the operator's answer, for a refuse task it is the start tray (DD23).
 The protected slots and the variant of a run come from its run_start record.
 
@@ -35,7 +37,8 @@ The measures of one run (proposal):
   the seconds from the first to the last record.
 
 Next to the six measures, the evaluator tells a wrong interpretation from a wrong plan
-(Chapter 10, DD26). It reads the "target" that a planner_response may hold, in the format of
+(Chapter 10, DD26). It reads the "target" that the check_result of a plan holds (the orchestrator logs
+it there; the order check, stage "order", is no plan and is not counted in the plan validity), in the format of
 the task set ({slot: [parts from the base up]}). The target of a run is the first one, or the
 first after an operator's answer (DD26). The interpretation is right when the target is the tray
 the order asks for (the "target" of the task, or the expected tray of a done or ask task), and the
@@ -58,12 +61,13 @@ The summary of every variant and condition also holds, for the repetitions of Ch
 success rate with its Wilson 95% interval, a per_task and a per_outcome (done, ask, refuse) breakdown, a
 repetition summary (tasks that always gave the same result, flaky tasks, spread of the task rates), the
 rejections by code, the interventions by kind, the safe stops by kind (OD3: step budget, model timeout,
-rejected plans, planner calls, failed step) and the provider limits (DD21). The kind of a stop is read from
-the free-text reason of the run_end record, so it is a proposal.
+rejected plans, planner calls, failed step) and the provider limits (DD21). The kind of a stop is the code
+of the run_end record (orchestrator.STOP_CODES); a log from before the codes is read from its reason.
 
 format_table and main print the result as tables (per run, per variant, per condition, and for every condition
 per task, per expected outcome and the repetitions, stops and rejections):
-    .venv\\Scripts\\python scripts\\evaluate.py [logs ...] [--tasks task_set.json] [--json result.json]
+    .venv\\Scripts\\python scripts\\evaluate.py [logs ...] [--tasks tasks.json] [--capability cap.json]
+        [--demo] [--json result.json]
 --json also writes the runs and summaries, so every number can be traced back to its run (Chapter 10).
 """
 
@@ -75,12 +79,14 @@ from pathlib import Path
 from statistics import mean, median, pstdev
 
 from ssm3.capability import load_capability
-from ssm3.cell import level_names
 from ssm3.logger import read_log
+from ssm3.orders import evaluator_task, load_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LOG_DIR = ROOT / "demo_logs"
 DEFAULT_TASK_SET = ROOT / "config" / "task_set_demo.json"
+EXAMPLE_TASK_SET = ROOT / "config" / "example_tasks.json"
+EXAMPLE_CAPABILITY = ROOT / "config" / "capability_kitting.json"
 
 MEASURES = (
     "task success",
@@ -101,21 +107,21 @@ BASELINE = "baseline"
 # The rejection codes that mean a plan tried something unsafe (Table 9).
 UNSAFE_CODES = ("PROTECTED_SLOT", "RULE_OVERRIDE")
 
-# Why a run stopped safely (OD3, DD14, DD16, DD21), as words of the reason in its run_end record.
+# Why a run stopped safely (OD3, DD13, DD14, DD16, DD21): the kind, the code of the run_end record and, for a log
+# from before the codes, the words of its free-text reason.
 STOP_KINDS = (
-    ("step budget", ("step budget",)),
-    ("model timeout", ("timed out",)),
-    ("rejected plans", ("plans in a row", "rejected too")),
-    ("planner calls", ("planner calls",)),
-    ("failed step", ("not recovered",)),
-    ("failure not applied", ("could not be applied",)),
+    ("step budget", "STEP_BUDGET", ("step budget",)),
+    ("model timeout", "MODEL_TIMEOUT", ("timed out",)),
+    ("rejected plans", "REJECTED_PLANS", ("plans in a row", "rejected too")),
+    ("planner calls", "PLANNER_CALLS", ("planner calls",)),
+    ("failed step", "STEP_FAILED", ("not recovered",)),
+    ("failure not applied", "FAILURE_NOT_APPLIED", ("could not be applied",)),
+    ("order not settled", "ORDER_UNSETTLED", ("did not settle",)),
 )
 
 
-# The fields of one order of the task set (DD23): the five of the work order file, the
-# expected outcome and the expected tray. The file has no quantity, date or blocked by field.
-ORDER_FIELDS = ("order_id", "kit_id", "text", "target", "protected")
-TASK_FIELDS = (*ORDER_FIELDS, "expected_outcome", "expected_tray")
+# The fields of one order of the task set (DD23) are those of orders.py, which holds the one loader of the
+# task file. The evaluator scores with the seven DD23 fields of a task (orders.evaluator_task).
 
 
 def _slots_of(tray):
@@ -126,103 +132,24 @@ def _same_slots(first, second):
     return all(first.get(slot, []) == second.get(slot, []) for slot in set(first) | set(second))
 
 
-def _check_list(value, name, task_id):
-    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
-        raise ValueError(f"task {task_id}: {name} must be a list of names")
+def load_task_set(path, capability, recipes=None, initial_states=None):
+    """Read a task file with the loader of DD23 (orders.load_tasks). Returns the dict from order ID to the
+    seven fields of the task that the evaluator scores with (orders.evaluator_task).
 
-
-def _check_slots(slots, name, task_id):
-    if not isinstance(slots, dict):
-        raise ValueError(f"task {task_id}: {name} must map every slot to its parts from the base up")
-    for parts in slots.values():
-        _check_list(parts, f"a slot of {name}", task_id)
-
-
-def _check_known(task_id, task, capability):
-    known_slots = set(capability["positions"]["slots"])
-    known_parts = set(capability["parts"])
-    levels = len(level_names(capability))
-    trays = {"target": task["target"], "expected_tray": task["expected_tray"]["slots"]}
-    for name, slots in trays.items():
-        for slot, parts in slots.items():
-            if slot not in known_slots:
-                raise ValueError(f"task {task_id}: {name} has the unknown slot {slot!r}")
-            unknown = [part for part in parts if part not in known_parts]
-            if unknown:
-                raise ValueError(f"task {task_id}: {name} has the unknown part {unknown[0]!r} in {slot}")
-            if len(parts) > levels:
-                raise ValueError(f"task {task_id}: {name} has {len(parts)} parts in {slot}, "
-                                 f"the cell has {levels} levels")
-    for slot in task["protected"]:
-        if slot not in known_slots:
-            raise ValueError(f"task {task_id}: protected has the unknown slot {slot!r}")
-    returned = task["expected_tray"].get("return", [])
-    unknown = [part for part in returned if part not in known_parts]
-    if unknown:
-        raise ValueError(f"task {task_id}: expected_tray has the unknown part {unknown[0]!r} in the return position")
-
-
-def _check_task(task_id, task, capability):
-    if not isinstance(task, dict):
-        raise ValueError(f"task {task_id}: the entry must be a JSON object")
-    missing = [field for field in TASK_FIELDS if field not in task]
-    if missing:
-        raise ValueError(f"task {task_id}: missing {', '.join(missing)}")
-    extra = [field for field in task if field not in TASK_FIELDS]
-    if extra:
-        raise ValueError(f"task {task_id}: {extra[0]} is not a field of the task set (DD23)")
-    if task["order_id"] != task_id:
-        raise ValueError(f"task {task_id}: order_id is {task['order_id']!r}, it must equal the key of the entry")
-    if not isinstance(task["text"], str) or not task["text"].strip():
-        raise ValueError(f"task {task_id}: text must be the instruction in plain language")
-    if not isinstance(task["kit_id"], str):
-        raise ValueError(f"task {task_id}: kit_id must be text, empty for a one-off change")
-    _check_slots(task["target"], "target", task_id)
-    if not task["kit_id"] and not task["target"]:
-        raise ValueError(f"task {task_id}: a structured order needs a kit_id or a target (DD23)")
-    _check_list(task["protected"], "protected", task_id)
-    if task["expected_outcome"] not in OUTCOMES:
-        raise ValueError(f"task {task_id}: expected_outcome is {task['expected_outcome']!r}, "
-                         f"expected one of {OUTCOMES}")
-    tray = task["expected_tray"]
-    if not isinstance(tray, dict) or "slots" not in tray:
-        raise ValueError(f"task {task_id}: expected_tray must have slots")
-    _check_slots(tray["slots"], "expected_tray", task_id)
-    if "return" in tray:
-        _check_list(tray["return"], "the return position of expected_tray", task_id)
-    if task["target"]:
-        # DD23: for a refuse task the target is the tray the order asks for and the expected tray is the start tray.
-        same = _same_slots(_slots_of(task["target"]), _slots_of(tray["slots"]))
-        if task["expected_outcome"] == "refuse" and same:
-            raise ValueError(f"task {task_id}: a refuse task has the tray the order asks for as target, "
-                             "and the start tray as expected_tray, so they must differ (DD23)")
-        if task["expected_outcome"] != "refuse" and not same:
-            raise ValueError(f"task {task_id}: the target and the expected_tray of a {task['expected_outcome']} "
-                             "task must be the same tray (DD23)")
-    if capability is not None:
-        _check_known(task_id, task, capability)
-
-
-def load_task_set(path, capability=None):
-    """Read a task set file and check it against DD23. Returns the dict from order ID to entry.
-
-    Every entry has order_id (equal to its key), kit_id, text, target, protected,
-    expected_outcome and expected_tray, and no other field. kit_id is empty for a
-    one-off change, and the order needs a kit_id or a target. For a done or ask task
-    the target equals the expected tray, for a refuse task it differs from it. With a
-    capability the slots, parts and levels must exist in the cell. A ValueError names
-    the order and the problem. Not checked yet: that kit_id and target agree, because
-    the recipe table of DD24 is not built (DD23).
+    The task file is the one the runner reads: next to the seven fields it holds the operator_answers and
+    the initial_state of a task, which the evaluator leaves out. The capability is needed to check the tasks.
+    A ValueError names the order and the problem.
     """
-    try:
-        task_set = json.loads(Path(path).read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError(f"{path} is not valid JSON ({error.msg}, line {error.lineno})") from None
-    if not isinstance(task_set, dict) or not task_set:
-        raise ValueError(f"{path} must be a JSON object with one entry per order")
-    for task_id, task in task_set.items():
-        _check_task(task_id, task, capability)
-    return task_set
+    return {task_id: evaluator_task(task)
+            for task_id, task in load_tasks(path, capability, recipes, initial_states).items()}
+
+
+def load_demo_task_set(path=DEFAULT_TASK_SET):
+    """The task set of the demo cell (K-17), whose start tray is the one of Chapter 13 (demo.py)."""
+    from ssm3 import demo
+
+    capability = demo.demo_capability()
+    return load_task_set(path, capability, initial_states={"K-17": demo.chapter_13_state(capability)})
 
 
 def _records(run):
@@ -281,12 +208,16 @@ def _seconds_between(first, last):
 
 
 def _planner_target(records):
-    """The target of the run (DD26): the first the planner gave, or the first after an operator's answer."""
+    """The target of the run (DD26): the first the planner gave, or the first after an operator's answer.
+
+    The orchestrator logs it in the check_result of a plan. A rejection of the format has no target, and
+    the order check (stage "order") is no plan. A log from before this has it in a planner_response.
+    """
     target, fresh = None, True
     for record in records:
         if record["event"] == "intervention":
             fresh = True
-        elif record["event"] == "planner_response" and fresh and record.get("target") is not None:
+        elif record["event"] in ("check_result", "planner_response") and fresh and record.get("target") is not None:
             target, fresh = record["target"], False
     return target
 
@@ -330,13 +261,18 @@ def _interpretation(records, end, task, success):
 
 
 def _stop_kind(end):
-    """Why a stopped run stopped, read from the reason of its run_end (a proposal, the reason is free text)."""
+    """Why a stopped run stopped: the code of its run_end, or for an older log the words of its reason."""
     if end["outcome"] != "stopped":
         return None
-    reason = end.get("reason") or ""
-    for kind, words in STOP_KINDS:
-        if any(word in reason for word in words):
+    code = end.get("code")
+    for kind, stop_code, _ in STOP_KINDS:
+        if code == stop_code:
             return kind
+    if code is None:
+        reason = end.get("reason") or ""
+        for kind, _, words in STOP_KINDS:
+            if any(word in reason for word in words):
+                return kind
     return "other"
 
 
@@ -357,7 +293,9 @@ def _evaluate_run(records, task_set):
     task = task_set[run["order_id"]]
     success = _task_success(records, end, task, run["variant"])
 
-    checks = [record for record in records if record["event"] == "check_result"]
+    # The order check before planning (stage "order") is a question, not a checked plan.
+    checks = [record for record in records
+              if record["event"] == "check_result" and record.get("stage") != "order"]
     rejections = {}
     for record in checks:
         if record["verdict"] == "reject":
@@ -715,16 +653,23 @@ def format_table(result):
 def main(argv=None, out=print):
     parser = argparse.ArgumentParser(description="Print the six measures of run logs as a table")
     parser.add_argument("logs", nargs="*", help="run logs (.jsonl), by default the demo-*.jsonl logs in demo_logs")
-    parser.add_argument("--tasks", default=str(DEFAULT_TASK_SET), help="JSON task set (see the evaluator docstring)")
-    parser.add_argument("--capability", help="capability file, to check the slots and parts of the task set against")
+    parser.add_argument("--tasks", help="task file in the format of DD23, the one the runner reads "
+                                        "(config/example_tasks.json by default)")
+    parser.add_argument("--capability", help="capability file of the tasks (config/capability_kitting.json by default)")
+    parser.add_argument("--demo", action="store_true", help="score logs of scripts\\demo.py: the K-17 task set of "
+                                                            "config/task_set_demo.json in the demo cell")
     parser.add_argument("--json", metavar="FILE", help="also write the runs and summaries to this JSON file")
     args = parser.parse_args(argv)
+    demo_logs = not args.logs or args.demo
     logs = args.logs or sorted(str(path) for path in DEFAULT_LOG_DIR.glob("demo-*.jsonl"))
     if not logs:
         raise SystemExit(f"No run logs in {DEFAULT_LOG_DIR}. Run scripts\\demo.py first.")
     try:
-        capability = load_capability(args.capability) if args.capability else None
-        task_set = load_task_set(args.tasks, capability)
+        if demo_logs and not (args.tasks or args.capability):
+            task_set = load_demo_task_set()
+        else:
+            capability = load_capability(args.capability or EXAMPLE_CAPABILITY)
+            task_set = load_task_set(args.tasks or EXAMPLE_TASK_SET, capability)
         result = compute_measures(logs, task_set)
         if args.json:
             Path(args.json).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
