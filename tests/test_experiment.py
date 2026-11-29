@@ -6,7 +6,7 @@ import pytest
 
 from ssm3 import experiment, planner
 from ssm3.demo import chapter_13_state, demo_capability, plan_from_state
-from ssm3.evaluator import load_task_set
+from ssm3.evaluator import load_demo_task_set
 from ssm3.logger import read_log
 from ssm3.orchestrator import ProviderLimit
 from ssm3.planner import ModelAccessError
@@ -16,7 +16,7 @@ SENTINEL = "gsk_test_sentinel_key_0123456789"
 
 @pytest.fixture
 def task():
-    return load_task_set(experiment.DEFAULT_TASK_SET)["K-17"]
+    return load_demo_task_set(experiment.DEFAULT_TASK_SET)["K-17"]
 
 
 @pytest.fixture

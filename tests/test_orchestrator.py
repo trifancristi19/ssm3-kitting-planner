@@ -125,7 +125,7 @@ def run(cell, variant, planner, operator=None, **options):
 
 def test_open_loop_runs_the_chapter_6_plan(cell, chapter6_plan):
     summary, log, operator = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan)
-    assert summary["outcome"] == "done"
+    assert summary["outcome"] == "done" and "code" not in summary
     assert (summary["steps_run"], summary["planner_calls"], summary["interventions"]) == (9, 1, 0)
     final = summary["final_state"]
     assert final["slots"]["SLOT_2"] == ["SPACER_LONG"]
@@ -210,7 +210,7 @@ def test_open_loop_stops_safely_at_a_failed_step(cell, chapter6_plan):
     failures = {2: ("pick_failure", {})}
     summary, log, operator = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), failures=failures)
     assert summary["outcome"] == "stopped"
-    assert "not recovered" in summary["reason"]
+    assert "not recovered" in summary["reason"] and summary["code"] == "STEP_FAILED"
     assert summary["steps_run"] == 2
     assert summary["final_state"]["slots"]["SLOT_2"] == ["SPACER_SHORT"]
     assert operator.messages and "stopped" in operator.messages[0]
@@ -239,6 +239,7 @@ def test_a_failure_the_cell_cannot_apply_stops_the_run_before_its_step(cell, cha
     summary, log, _ = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), failures=failures)
     assert summary["outcome"] == "stopped" and summary["steps_run"] == 0
     assert "drop_part failure before step 1 could not be applied" in summary["reason"]
+    assert summary["code"] == "FAILURE_NOT_APPLIED"
     assert log.of_kind("step_result") == [] and log.records[-1]["event"] == "run_end"
 
 
@@ -269,6 +270,7 @@ def test_a_model_timeout_ends_the_run_as_stopped(cell, chapter6_plan):
     summary, log, operator = run(cell, "closed loop", planner, expected_plan=chapter6_plan)
     assert summary["outcome"] == "stopped"
     assert summary["reason"] == "model call 2 timed out: no answer within 60 seconds (DD14)"
+    assert summary["code"] == "MODEL_TIMEOUT"
     assert (summary["steps_run"], summary["planner_calls"]) == (1, 2)
     assert log.records[-1]["event"] == "run_end" and log.of_kind("provider_limit") == []
     assert operator.messages and "stopped" in operator.messages[0]
@@ -281,6 +283,7 @@ def test_a_grip_that_keeps_failing_ends_at_the_step_budget(cell, chapter6_plan):
     assert summary["outcome"] == "stopped"
     # The budget of twice the expected plan limits both the steps and the planner calls (DD14).
     assert summary["reason"] == "18 planner calls without finishing the order"
+    assert summary["code"] == "PLANNER_CALLS"
     assert [r["status"] for r in log.of_kind("step_result")][5:] == ["failed"] * 13
 
 
@@ -347,6 +350,7 @@ def test_a_rejection_after_the_operator_was_asked_stops_the_run(cell):
     assert summary["outcome"] == "stopped"
     assert (summary["planner_calls"], summary["interventions"], summary["steps_run"]) == (4, 1, 0)
     assert summary["final_state"] == cell.state()
+    assert summary["code"] == "REJECTED_PLANS"
     assert operator.messages
 
 
@@ -354,7 +358,7 @@ def test_the_step_budget_stops_a_long_run(cell, chapter6_plan):
     summary, log, _ = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan[:2])
     assert summary["outcome"] == "stopped"
     assert summary["steps_run"] == 4
-    assert "budget" in summary["reason"]
+    assert "budget" in summary["reason"] and summary["code"] == "STEP_BUDGET"
 
 
 def test_a_planner_that_keeps_asking_is_stopped_too(cell, chapter6_plan):

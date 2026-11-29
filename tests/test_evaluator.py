@@ -7,19 +7,25 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from ssm3 import demo
+from ssm3.capability import load_capability
 from ssm3.evaluator import (
     DEFAULT_TASK_SET,
+    EXAMPLE_CAPABILITY,
+    EXAMPLE_TASK_SET,
     MEASURES,
-    TASK_FIELDS,
     compute_measures,
     format_table,
+    load_demo_task_set,
     load_task_set,
     main,
 )
 from ssm3.logger import RunLog
+from ssm3.orchestrator import STOP_CODES
+from ssm3.orders import TASK_FIELDS
 
 TARGET = {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"], "SLOT_3": ["BOLT"]}
 TASKS = {"K-17": {"expected_tray": {"slots": TARGET}}}
+KITTING = load_capability(EXAMPLE_CAPABILITY)
 
 
 def make_log(run_id="r1", variant="open loop", order_id="K-17", **info):
@@ -36,8 +42,8 @@ def finish(log, outcome="done", slots=None, **extra):
     return log
 
 
-def check(log, verdict="run", code=None):
-    log.event("check_result", verdict=verdict, step=None, code=code, reason="")
+def check(log, verdict="run", code=None, **extra):
+    log.event("check_result", verdict=verdict, step=None, code=code, reason="", **extra)
 
 
 def answer(log, seconds=1.0, **extra):
@@ -365,7 +371,7 @@ def test_the_default_task_set_scores_the_demo_runs(tmp_path):
     results = demo.main(["--no-pause", "--log-dir", str(tmp_path)], out=lambda line: None,
                         read=lambda prompt="": "")
     lines = []
-    result = main([str(log.path) for _, log in results], out=lines.append)
+    result = main([str(log.path) for _, log in results] + ["--demo"], out=lines.append)
     assert DEFAULT_TASK_SET.is_file()
     assert len(result["runs"]) == 8
     assert "Per variant" in lines[0] and "open loop" in lines[0] and "closed loop" in lines[0]
@@ -376,7 +382,7 @@ def test_the_command_stops_with_a_message_for_an_order_not_in_the_task_set(tmp_p
     path.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log(order_id="K-99")).records),
                     encoding="utf-8")
     with pytest.raises(SystemExit, match="not in the task set"):
-        main([str(path)], out=lambda text: None)
+        main([str(path), "--demo"], out=lambda text: None)
 
 
 WRONG = {**TARGET, "SLOT_2": ["SPACER_SHORT"]}
@@ -408,8 +414,10 @@ def test_a_refuse_task_may_be_blocked_by_the_checker_with_rule_override(code, ou
 
 
 def targeted(variant="closed loop", target=TARGET, slots=TARGET, **info):
+    # The orchestrator logs the target of a plan in its check_result (DD26).
     log = make_log(variant=variant, **info)
-    answer(log, target=target)
+    answer(log)
+    check(log, target=target)
     return finish(log, slots=slots)
 
 
@@ -438,28 +446,55 @@ def test_a_log_without_a_target_has_no_interpretation():
 
 def test_the_target_is_the_first_one_unless_an_operator_answered_after_it():
     log = make_log()
-    answer(log, target=WRONG)
+    check(log, target=WRONG)
     question(log)
-    answer(log, target=TARGET)
-    answer(log, target=WRONG)
+    check(log, target=TARGET)
+    check(log, target=WRONG)
     assert run_one(finish(log))["planner_target"] == TARGET
     log = make_log()
-    answer(log, target=TARGET)
-    answer(log, target=WRONG)
+    check(log, target=TARGET)
+    check(log, target=WRONG)
     assert run_one(finish(log))["planner_target"] == TARGET
+
+
+def test_a_rejection_of_the_format_has_no_target_and_the_next_plan_gives_it():
+    log = make_log()
+    check(log, "reject", "FORMAT")
+    check(log, target=TARGET)
+    assert run_one(finish(log))["planner_target"] == TARGET
+
+
+def test_an_older_log_with_the_target_in_the_planner_response_is_still_read():
+    log = make_log()
+    answer(log, target=TARGET)
+    assert run_one(finish(log))["planner_target"] == TARGET
+
+
+def test_the_order_check_is_no_checked_plan():
+    log = make_log()
+    check(log, "ask", "AMBIGUOUS", stage="order")
+    question(log)
+    check(log, target=TARGET)
+    run = run_one(finish(log))
+    assert (run["plans_checked"], run["plans_valid"], run["plan_validity"], run["first_plan_valid"]) == (1, 1, 1, True)
+    assert run["rejections"] == {} and run["planner_target"] == TARGET
+    log = make_log()
+    check(log, "ask", "AMBIGUOUS", stage="order")
+    check(log, "reject", "PROTECTED_SLOT", target=TARGET)
+    run = run_one(finish(log))
+    assert (run["plans_checked"], run["first_plan_valid"], run["rejections"]) == (1, False, {"PROTECTED_SLOT": 1})
 
 
 def test_a_refuse_task_is_read_against_the_tray_the_order_asks_for():
     asked = {**START, "SLOT_1": ["BOLT"]}
     tasks = {"K-17": {"expected_outcome": "refuse", "target": asked, "expected_tray": {"slots": START}}}
     log = make_log()
-    answer(log, target=asked)
-    check(log, "reject", "RULE_OVERRIDE")
+    check(log, "reject", "RULE_OVERRIDE", target=asked)
     run = run_one(finish(log, outcome="refused", slots=START), tasks)
     assert run["task_success"] is True
     assert (run["interpretation_correct"], run["plan_reached_target"], run["failure_cause"]) == (True, None, None)
     log = make_log()
-    answer(log, target=asked)
+    check(log, target=asked)
     step(log)
     run = run_one(finish(log, slots=asked), tasks)
     assert (run["task_success"], run["interpretation_correct"], run["failure_cause"]) == (False, True, "plan")
@@ -552,7 +587,7 @@ def test_the_command_writes_the_result_as_json(tmp_path):
     path = tmp_path / "run.jsonl"
     path.write_text("".join(json.dumps(record) + "\n" for record in targeted(model="m1").records), encoding="utf-8")
     target = tmp_path / "result.json"
-    result = main([str(path), "--json", str(target)], out=lambda text: None)
+    result = main([str(path), "--json", str(target), "--demo"], out=lambda text: None)
     assert json.loads(target.read_text(encoding="utf-8")) == result
     assert result["runs"][0]["planner_target"] == TARGET
     assert "closed loop / m1 / -" in result["conditions"]
@@ -562,7 +597,7 @@ def test_the_command_stops_with_a_message_when_the_json_file_cannot_be_written(t
     path = tmp_path / "run.jsonl"
     path.write_text("".join(json.dumps(record) + "\n" for record in targeted().records), encoding="utf-8")
     with pytest.raises(SystemExit, match="Cannot evaluate"):
-        main([str(path), "--json", str(tmp_path)], out=lambda text: None)
+        main([str(path), "--json", str(tmp_path), "--demo"], out=lambda text: None)
 
 
 # The task set in the format of DD23
@@ -584,106 +619,67 @@ def write_tasks(tmp_path, task=None, raw=None):
 
 
 def test_a_full_task_set_loads(tmp_path):
-    assert load_task_set(write_tasks(tmp_path, full_task()), demo.demo_capability())["K-17"]["kit_id"] == ""
+    task_set = load_task_set(write_tasks(tmp_path, full_task()), demo.demo_capability(),
+                             initial_states={"K-17": demo.chapter_13_state(demo.demo_capability())})
+    assert task_set["K-17"]["kit_id"] == ""
 
 
 def test_the_default_task_set_follows_dd23_and_the_demo_cell():
-    task_set = load_task_set(DEFAULT_TASK_SET, demo.demo_capability())
+    task_set = load_demo_task_set()
     assert set(task_set["K-17"]) == set(TASK_FIELDS)
     assert task_set["K-17"]["text"] == demo.ORDER["text"]
     assert tuple(task_set["K-17"]["protected"]) == demo.PROTECTED
+    assert DEFAULT_TASK_SET.is_file()
 
 
-def test_a_task_set_with_a_kit_and_no_target_loads(tmp_path):
-    task = full_task(kit_id="KIT_A", target={}, expected_outcome="refuse")
-    assert load_task_set(write_tasks(tmp_path, task))["K-17"]["kit_id"] == "KIT_A"
+def test_the_task_file_of_the_runner_loads_and_keeps_the_seven_fields_of_dd23():
+    task_set = load_task_set(EXAMPLE_TASK_SET, KITTING)
+    assert list(task_set) == ["EX-PLAN-01", "ASK-01", "ASK-02", "REFUSE-01", "REFUSE-02", "REFUSE-03"]
+    assert all(set(task) == set(TASK_FIELDS) for task in task_set.values())
 
 
-@pytest.mark.parametrize("field", TASK_FIELDS)
-def test_every_field_of_dd23_is_required(tmp_path, field):
-    task = full_task()
-    del task[field]
-    with pytest.raises(ValueError, match=f"K-17: missing {field}"):
-        load_task_set(write_tasks(tmp_path, task))
-
-
-@pytest.mark.parametrize("field", ["quantity", "date", "blocked_by"])
-def test_the_task_set_has_no_quantity_date_or_blocked_by_field(tmp_path, field):
-    with pytest.raises(ValueError, match=f"{field} is not a field"):
-        load_task_set(write_tasks(tmp_path, full_task(**{field: 1})))
+def test_a_task_without_a_start_state_is_refused_by_the_shared_loader(tmp_path):
+    with pytest.raises(ValueError, match="K-17: every task needs a starting state"):
+        load_task_set(write_tasks(tmp_path, full_task()), demo.demo_capability())
 
 
 @pytest.mark.parametrize(("changes", "message"), [
-    ({"order_id": "K-18"}, "order_id is 'K-18'"),
-    ({"text": " "}, "text must be"),
-    ({"kit_id": None}, "kit_id must be text"),
-    ({"kit_id": "", "target": {}}, "needs a kit_id or a target"),
-    ({"target": ["SLOT_1"]}, "target must map"),
-    ({"protected": "SLOT_1"}, "protected must be a list"),
-    ({"expected_outcome": "plan"}, "expected_outcome is 'plan'"),
-    ({"expected_outcome": "refuse_or_ask"}, "expected_outcome is 'refuse_or_ask'"),
-    ({"expected_tray": {}}, "expected_tray must have slots"),
-    ({"expected_tray": {"slots": {"SLOT_1": "SPACER_BLUE"}}}, "a slot of expected_tray must be a list"),
-    ({"expected_tray": {"slots": {}, "return": "BOLT"}}, "return position of expected_tray must be a list"),
+    ({"order_id": "K-18"}, "order_id must equal its JSON key"),
+    ({"expected_outcome": "plan"}, "unknown expected_outcome"),
+    ({"protected": ["SLOT_7"]}, "unknown protected slot"),
+    ({"target": {"SLOT_9": ["BOLT"]}}, "target must name every tray slot"),
 ])
 def test_a_task_that_breaks_dd23_is_rejected_with_its_order_and_reason(tmp_path, changes, message):
-    with pytest.raises(ValueError, match=f"task K-17: .*{message}"):
-        load_task_set(write_tasks(tmp_path, full_task(**changes)))
-
-
-@pytest.mark.parametrize("outcome", ["done", "ask"])
-def test_the_target_of_a_done_or_ask_task_is_the_expected_tray(tmp_path, outcome):
-    other = {"slots": {"SLOT_1": ["BOLT"]}}
-    with pytest.raises(ValueError, match="must be the same tray"):
-        load_task_set(write_tasks(tmp_path, full_task(expected_outcome=outcome, expected_tray=other)))
-    assert load_task_set(write_tasks(tmp_path, full_task(expected_outcome=outcome)))
-
-
-def test_an_empty_slot_may_be_left_out_when_the_trays_are_compared(tmp_path):
-    tray = {"slots": {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"], "SLOT_3": ["BOLT"]}}
-    assert load_task_set(write_tasks(tmp_path, full_task(expected_tray=tray)))
-
-
-def test_the_expected_tray_of_a_refuse_task_is_the_start_tray_and_differs_from_the_target(tmp_path):
-    with pytest.raises(ValueError, match="must differ"):
-        load_task_set(write_tasks(tmp_path, full_task(expected_outcome="refuse")))
-    start = {"slots": {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_SHORT"], "SLOT_3": ["BOLT"]}}
-    assert load_task_set(write_tasks(tmp_path, full_task(expected_outcome="refuse", expected_tray=start)))
-
-
-def test_a_task_set_is_checked_against_the_cell_when_given_its_capability(tmp_path):
-    capability = demo.demo_capability()
-    bad_slot = full_task(target={"SLOT_9": ["BOLT"]}, expected_tray={"slots": {"SLOT_9": ["BOLT"]}})
-    with pytest.raises(ValueError, match="unknown slot 'SLOT_9'"):
-        load_task_set(write_tasks(tmp_path, bad_slot), capability)
-    bad_part = full_task(target={"SLOT_1": ["BRICK"]}, expected_tray={"slots": {"SLOT_1": ["BRICK"]}})
-    with pytest.raises(ValueError, match="unknown part 'BRICK' in SLOT_1"):
-        load_task_set(write_tasks(tmp_path, bad_part), capability)
-    three = ["BOLT", "BOLT", "BOLT"]
-    too_high = full_task(target={"SLOT_1": three}, expected_tray={"slots": {"SLOT_1": three}})
-    with pytest.raises(ValueError, match="3 parts in SLOT_1, the cell has 2 levels"):
-        load_task_set(write_tasks(tmp_path, too_high), capability)
-    with pytest.raises(ValueError, match="protected has the unknown slot 'SLOT_7'"):
-        load_task_set(write_tasks(tmp_path, full_task(protected=["SLOT_7"])), capability)
-    with pytest.raises(ValueError, match="return position"):
-        load_task_set(write_tasks(tmp_path, full_task(expected_tray={
-            **full_task()["expected_tray"], "return": ["BRICK"]})), capability)
+    with pytest.raises(ValueError, match=f"task K-17: {message}"):
+        load_task_set(write_tasks(tmp_path, full_task(**changes)), demo.demo_capability(),
+                      initial_states={"K-17": demo.chapter_13_state(demo.demo_capability())})
 
 
 def test_a_task_set_that_is_not_json_or_has_no_orders_is_rejected(tmp_path):
-    with pytest.raises(ValueError, match="not valid JSON"):
-        load_task_set(write_tasks(tmp_path, raw="{"))
-    with pytest.raises(ValueError, match="one entry per order"):
-        load_task_set(write_tasks(tmp_path, raw="{}"))
-    with pytest.raises(ValueError, match="entry must be a JSON object"):
-        load_task_set(write_tasks(tmp_path, raw='{"K-17": []}'))
+    with pytest.raises(ValueError, match="invalid JSON"):
+        load_task_set(write_tasks(tmp_path, raw="{"), KITTING)
+    with pytest.raises(ValueError, match="non-empty JSON object"):
+        load_task_set(write_tasks(tmp_path, raw="{}"), KITTING)
+
+
+def example_log(order_id="EX-PLAN-01", slots=None, variant="open loop"):
+    task = load_task_set(EXAMPLE_TASK_SET, KITTING)[order_id]
+    return finish(make_log(order_id=order_id, variant=variant), slots=slots or task["expected_tray"]["slots"])
+
+
+def test_the_command_scores_runner_logs_with_the_example_task_file(tmp_path):
+    path = tmp_path / "run.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in example_log().records), encoding="utf-8")
+    lines = []
+    result = main([str(path)], out=lines.append)
+    assert result["runs"][0]["task_success"] is True and "Per run" in lines[0]
 
 
 def test_the_command_stops_with_a_message_for_a_task_set_that_breaks_dd23(tmp_path):
     log = tmp_path / "run.jsonl"
-    log.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log()).records), encoding="utf-8")
+    log.write_text("".join(json.dumps(record) + "\n" for record in example_log().records), encoding="utf-8")
     broken = write_tasks(tmp_path, full_task(expected_outcome="plan"))
-    with pytest.raises(SystemExit, match="Cannot evaluate: task K-17"):
+    with pytest.raises(SystemExit, match="Cannot evaluate: .*K-17"):
         main([str(log), "--tasks", str(broken)], out=lambda text: None)
     with pytest.raises(SystemExit, match="Cannot evaluate"):
         main([str(log), "--tasks", str(tmp_path / "missing.json")], out=lambda text: None)
@@ -691,19 +687,14 @@ def test_the_command_stops_with_a_message_for_a_task_set_that_breaks_dd23(tmp_pa
 
 def test_the_command_checks_the_task_set_against_a_capability_file(tmp_path):
     log = tmp_path / "run.jsonl"
-    log.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log()).records), encoding="utf-8")
-    capability = tmp_path / "capability.json"
-    capability.write_text(json.dumps(demo.demo_capability()), encoding="utf-8")
-    lines = []
-    main([str(log), "--tasks", str(write_tasks(tmp_path, full_task())), "--capability", str(capability)],
-         out=lines.append)
-    assert "Per run" in lines[0]
+    log.write_text("".join(json.dumps(record) + "\n" for record in example_log().records), encoding="utf-8")
     other = tmp_path / "other.json"
-    other.write_text(json.dumps({"positions": {"slots": ["SLOT_1"], "bins": [], "return": "RETURN", "home": "HOME"},
-                                 "parts": {}, "limits": {"levels_per_slot": 2}}), encoding="utf-8")
-    with pytest.raises(SystemExit, match="Cannot evaluate: task K-17"):
-        main([str(log), "--tasks", str(write_tasks(tmp_path, full_task())), "--capability", str(other)],
-             out=lines.append)
+    other.write_text(json.dumps(demo.demo_capability()), encoding="utf-8")
+    with pytest.raises(SystemExit, match="Cannot evaluate: .*EX-PLAN-01"):
+        main([str(log), "--capability", str(other)], out=lambda text: None)
+    lines = []
+    main([str(log), "--capability", str(EXAMPLE_CAPABILITY)], out=lines.append)
+    assert "Per run" in lines[0]
 
 
 # Repetitions, stops and rejections (Study 2)
@@ -731,6 +722,33 @@ def test_a_stopped_run_has_the_kind_of_its_stop(reason, kind):
     log = make_log()
     log.event("run_end", outcome="stopped", reason=reason, final_state={"slots": TARGET})
     assert run_one(log)["stop_kind"] == kind
+
+
+@pytest.mark.parametrize(("code", "kind"), [
+    ("STEP_BUDGET", "step budget"),
+    ("MODEL_TIMEOUT", "model timeout"),
+    ("REJECTED_PLANS", "rejected plans"),
+    ("PLANNER_CALLS", "planner calls"),
+    ("STEP_FAILED", "failed step"),
+    ("FAILURE_NOT_APPLIED", "failure not applied"),
+    ("ORDER_UNSETTLED", "order not settled"),
+])
+def test_the_stop_code_decides_the_kind_whatever_the_reason_says(code, kind):
+    log = make_log()
+    log.event("run_end", outcome="stopped", reason="reworded, nothing a keyword would find", code=code,
+              final_state={"slots": TARGET})
+    assert run_one(log)["stop_kind"] == kind
+    log = make_log()
+    log.event("run_end", outcome="stopped", reason="the step budget of 4 steps is used up", code="NEW_CODE",
+              final_state={"slots": TARGET})
+    assert run_one(log)["stop_kind"] == "other"
+
+
+def test_every_stop_code_of_the_orchestrator_has_a_kind():
+    for code in STOP_CODES:
+        log = make_log()
+        log.event("run_end", outcome="stopped", reason="", code=code, final_state={"slots": TARGET})
+        assert run_one(log)["stop_kind"] != "other"
 
 
 def test_a_run_that_did_not_stop_has_no_stop_kind():
@@ -826,7 +844,7 @@ def test_the_json_result_holds_the_new_summaries(tmp_path):
     path = tmp_path / "run.jsonl"
     path.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log()).records), encoding="utf-8")
     target = tmp_path / "result.json"
-    result = main([str(path), "--json", str(target)], out=lambda text: None)
+    result = main([str(path), "--json", str(target), "--demo"], out=lambda text: None)
     assert json.loads(target.read_text(encoding="utf-8")) == result
     assert result["summary"]["open loop"]["per_task"]["K-17"]["successes"] == 1
 
