@@ -49,7 +49,7 @@ def baseline_planner(task):
     """The non-LLM planner: the layout comparison of baseline.py on the structured order of the task."""
 
     def plan(order_text, state, capability, history):
-        return json.dumps(plan_from_layout(task, state, capability))
+        return json.dumps({**plan_from_layout(task, state, capability), "target": task["target"]})
 
     return plan
 

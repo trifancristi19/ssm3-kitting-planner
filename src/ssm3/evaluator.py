@@ -40,7 +40,7 @@ the task set ({slot: [parts from the base up]}). The target of a run is the firs
 first after an operator's answer (DD26). The interpretation is right when the target is the tray
 the order asks for (the "target" of the task, or the expected tray of a done or ask task), and the
 plan reached the target when the final tray equals it (not asked of a refuse task). A log without
-a target, such as an older log or a baseline run, gives None for both. The token use of the
+a target, such as an older log, gives None for both. The token use of the
 planner_response records is summed per run (Table 11).
 
 The summary of compute_measures is kept per variant (open loop, closed loop, baseline: the main
@@ -316,7 +316,7 @@ def _interpretation(records, end, task, success):
 
     The interpretation is right when the planner's target is the tray the order asks for. The plan
     reached the target when the final tray equals it, which is not asked of a refuse task. Both are
-    None when the log has no target, for example in older logs and for the baseline.
+    None when the log has no target, for example in older logs. The baseline gives the target of the task.
     """
     target = _planner_target(records)
     asked = _asked_tray(task)

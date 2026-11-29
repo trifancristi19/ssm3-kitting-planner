@@ -39,7 +39,7 @@ def run_main(tmp_path, *extra):
 def test_the_baseline_plan_is_the_plan_of_the_task(task):
     state = chapter_13_state(demo_capability())
     answer = experiment.baseline_planner(task)(task["text"], state, demo_capability(), [])
-    assert json.loads(answer) == {"plan": plan_from_state(state)["plan"]}
+    assert json.loads(answer) == {"plan": plan_from_state(state)["plan"], "target": task["target"]}
 
 
 def test_baseline_only_runs_every_case_and_scores_it(tmp_path):
@@ -75,14 +75,14 @@ def test_all_three_approaches_give_comparable_rows_for_the_same_task(tmp_path, m
     failing = results["pick failure"]["summary"]
     assert (failing["open loop"]["recovery_rate"], failing["baseline"]["recovery_rate"]) == (0.0, 0.0)
     assert failing["closed loop"]["recovery_rate"] == 1.0
-    assert "closed loop / openai/gpt-oss-120b / S2-P2" in screen
+    assert "closed loop / openai/gpt-oss-120b / S2-P3" in screen
 
 
 def test_llm_logs_hold_the_model_and_the_prompt_version(tmp_path, monkeypatch, with_key):
     monkeypatch.setattr(planner, "llm_planner", state_planner)
     run_main(tmp_path, "--reps", "1", "--delay", "0")
     start = read_log(next(tmp_path.glob("demo-exp-closed-loop-clean-*.jsonl")))[0]
-    assert (start["model"], start["prompt_version"], start["planner"]) == ("openai/gpt-oss-120b", "S2-P2", "llm")
+    assert (start["model"], start["prompt_version"], start["planner"]) == ("openai/gpt-oss-120b", "S2-P3", "llm")
     assert start["order_id"] == "K-17" and start["initial_state"]["slots"]["SLOT_2"] == ["SPACER_SHORT"]
     assert SENTINEL not in start["settings"].values()
 
