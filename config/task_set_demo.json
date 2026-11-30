@@ -1,0 +1,42 @@
+{
+  "K-17": {
+    "order_id": "K-17",
+    "kit_id": "",
+    "text": "Replace the small red brick in slot 2 with the big red brick. Put the small red brick in the return position. Leave slots 1 and 3 unchanged.",
+    "target": {
+      "SLOT_1": ["BRICK_2X4_BLUE"],
+      "SLOT_2": ["BRICK_2X4_RED"],
+      "SLOT_3": ["BRICK_2X4_YELLOW"],
+      "SLOT_4": []
+    },
+    "protected": ["SLOT_1", "SLOT_3"],
+    "initial_state": {
+      "bins": {
+        "BIN_1": ["BRICK_2X2_RED", "BRICK_2X2_RED"],
+        "BIN_2": ["BRICK_2X4_RED", "BRICK_2X4_RED"],
+        "BIN_3": ["BRICK_2X2_BLUE", "BRICK_2X2_BLUE"],
+        "BIN_4": ["BRICK_2X4_BLUE", "BRICK_2X4_BLUE"],
+        "BIN_5": ["BRICK_2X2_YELLOW", "BRICK_2X2_YELLOW"],
+        "BIN_6": ["BRICK_2X4_YELLOW", "BRICK_2X4_YELLOW"]
+      },
+      "slots": {
+        "SLOT_1": ["BRICK_2X4_BLUE"],
+        "SLOT_2": ["BRICK_2X2_RED"],
+        "SLOT_3": ["BRICK_2X4_YELLOW"],
+        "SLOT_4": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    },
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "SLOT_1": ["BRICK_2X4_BLUE"],
+        "SLOT_2": ["BRICK_2X4_RED"],
+        "SLOT_3": ["BRICK_2X4_YELLOW"],
+        "SLOT_4": []
+      }
+    }
+  }
+}

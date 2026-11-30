@@ -32,7 +32,8 @@ The rules of the loop:
   DD13 (proposal).
 - A refusal stops the run and the operator is told.
 - The open loop runs the whole checked plan and stops safely at a failed step
-  (DD16). The closed loop runs the first step of every checked plan and then
+  (DD16). The baseline, which plans without a language model (Chapter 11), runs
+  its one checked plan in the same way. The closed loop runs the first step of every checked plan and then
   calls the planner again with the result and the new state (Table 8). It ends
   only when the planner answers with an empty plan, which the prompt asks for
   when the order is complete (proposal).
@@ -53,6 +54,9 @@ The rules of the loop:
   for (proposal), so the evaluator never gets a run without an outcome.
 
 Choices the Design Document does not settle are marked "proposal" below.
+
+A stopped run has a code in its run_end record next to the free-text reason (STOP_CODES), so the
+evaluator counts the safe stops (OD3) without reading the words of the reason.
 """
 
 import time
@@ -65,10 +69,16 @@ from ssm3.order_check import find_ambiguity
 # catches exactly the class call_model raises (DD14), and callers can still import it from this module.
 from ssm3.planner import ModelTimeout, ProviderLimit, ResponseFormatError, parse_response
 
-__all__ = ["FAULTS", "PROVIDER_REPEATS", "REJECTS_BEFORE_ASKING", "VARIANTS", "ProviderLimit", "run_order",
-           "run_with_provider_repeats", "step_budget"]
+__all__ = ["FAULTS", "PROVIDER_REPEATS", "REJECTS_BEFORE_ASKING", "STOP_CODES", "VARIANTS", "ProviderLimit",
+           "run_order", "run_with_provider_repeats", "step_budget"]
 
-VARIANTS = ("open loop", "closed loop")
+# The baseline (Chapter 11) plans without a language model and runs its one checked plan like the open loop.
+# The baseline variant is a proposal, for the team to confirm.
+VARIANTS = ("open loop", "closed loop", "baseline")
+
+# Why a run stopped safely, in the code of its run_end record (OD3, DD13, DD14, DD16, DD21).
+STOP_CODES = ("STEP_BUDGET", "MODEL_TIMEOUT", "REJECTED_PLANS", "PLANNER_CALLS", "STEP_FAILED",
+              "FAILURE_NOT_APPLIED", "ORDER_UNSETTLED")
 
 # The failures that can be armed for the first step they fit (proposal, chat mode).
 FAULTS = ("pick_failure", "drop_part")
@@ -128,7 +138,8 @@ class _Run:
         self.asked_after_rejects = False
         self.waiting_for_a_valid_plan = False
 
-    def finish(self, outcome, reason):
+    def finish(self, outcome, reason, code=None):
+        """End the run. A stopped run gives a code from STOP_CODES, so the reason can be reworded freely."""
         if outcome != "done":
             self.operator.tell(f"Order {self.order.get('order_id')} stopped: {reason}")
         summary = {
@@ -136,6 +147,7 @@ class _Run:
             "variant": self.variant,
             "outcome": outcome,
             "reason": reason,
+            **({"code": code} if code else {}),
             "steps_run": self.steps_run,
             "planner_calls": self.planner_calls,
             "interventions": self.interventions,
@@ -149,7 +161,7 @@ class _Run:
         answer = functions.ask_operator(question, self.operator)
         self.interventions += 1
         self.log.event("intervention", kind=kind, source=source, question=question, answer=answer,
-                       wait_seconds=round(time.perf_counter() - start, 3))
+                       wait_seconds=round(time.perf_counter() - start, 6))
         self.history.append({"type": "answer", "question": question, "answer": answer})
         # Only an operator's answer may change the target of a plain-language order (DD26).
         self.fixed_target = self.order_target
@@ -166,15 +178,16 @@ class _Run:
             self.log.event("check_result", verdict="ask", step=None, code="AMBIGUOUS", reason=reason,
                            stage="order")
             if number in answers:
-                return self.finish("stopped", f"the operator's answer did not settle the order: {reason}")
+                return self.finish("stopped", f"the operator's answer did not settle the order: {reason}",
+                                   "ORDER_UNSETTLED")
             answers[number] = [self.ask_operator(reason, kind="clarification", source="order check")]
 
     def call_planner(self):
         self.planner_calls += 1
         start = time.perf_counter()
         raw = self.planner(self.order["text"], self.cell.state(), self.cell.capability, list(self.history))
-        self.log.event("planner_response", call=self.planner_calls, raw=raw,
-                       seconds=round(time.perf_counter() - start, 3))
+        self.log.event("planner_response", call=self.planner_calls, raw=str(raw) if isinstance(raw, str) else raw,
+                       tokens=getattr(raw, "usage", None), seconds=round(time.perf_counter() - start, 6))
         return raw
 
     def reject(self, verdict):
@@ -183,11 +196,12 @@ class _Run:
                              "reason": verdict["reason"]})
         self.rejects_in_a_row += 1
         if self.waiting_for_a_valid_plan:
-            return self.finish("stopped", "the plan after the operator's answer was rejected too")
+            return self.finish("stopped", "the plan after the operator's answer was rejected too", "REJECTED_PLANS")
         if self.rejects_in_a_row >= REJECTS_BEFORE_ASKING:
             if self.asked_after_rejects:
                 # The operator is asked only once per run (proposal).
-                return self.finish("stopped", f"{self.rejects_in_a_row} plans in a row were rejected")
+                return self.finish("stopped", f"{self.rejects_in_a_row} plans in a row were rejected",
+                                   "REJECTED_PLANS")
             self.asked_after_rejects = True
             self.waiting_for_a_valid_plan = True
             question = (f"The last {self.rejects_in_a_row} plans were rejected, the last one with "
@@ -197,10 +211,10 @@ class _Run:
 
     def run_steps(self, plan):
         """Run the checked plan (open loop) or its first step (closed loop). Returns a summary or None."""
-        steps = plan if self.variant == "open loop" else plan[:1]
+        steps = plan if self.variant != "closed loop" else plan[:1]
         for step in steps:
             if self.steps_run >= self.budget:
-                return self.finish("stopped", f"the step budget of {self.budget} steps is used up")
+                return self.finish("stopped", f"the step budget of {self.budget} steps is used up", "STEP_BUDGET")
             number = self.steps_run + 1
             # A scheduled failure goes off first, so an armed fault then sees the state after it.
             if number in self.failures:
@@ -221,13 +235,13 @@ class _Run:
                                  "status": result.status, "message": result.message})
             # locate only reads the state, so "not found" is information, not a failed step (proposal).
             if result.status != "success" and name != "locate":
-                if self.variant == "open loop":
+                if self.variant != "closed loop":
                     return self.finish("stopped", f"step {self.steps_run} {name} returned {result.status}, "
-                                                  "not recovered (DD16)")
+                                                  "not recovered (DD16)", "STEP_FAILED")
                 self.log.event("feedback", kind="failure sent to the planner", step=self.steps_run,
                                status=result.status, message=result.message)
                 return None
-        if self.variant == "open loop":
+        if self.variant != "closed loop":
             return self.finish("done", "the last step of the plan is done")
         # The closed loop always asks the planner again, and ends only on an empty plan (DD26).
         return None
@@ -237,7 +251,8 @@ class _Run:
         try:
             self.cell.inject_failure(kind, **details)
         except ValueError as error:
-            return self.finish("stopped", f"the {kind} failure before step {before} could not be applied: {error}")
+            return self.finish("stopped", f"the {kind} failure before step {before} could not be applied: {error}",
+                               "FAILURE_NOT_APPLIED")
         # The state after the change goes into the log, so the replay shows it whatever the kind.
         self.log.event("feedback", kind="injected failure", step=before, failure=kind, details=details,
                        state=self.cell.state())
@@ -263,7 +278,8 @@ class _Run:
             # A planner that keeps asking or keeps failing must also end: the number of planner
             # calls is limited by the step budget too (proposal).
             if self.planner_calls >= self.budget:
-                return self.finish("stopped", f"{self.planner_calls} planner calls without finishing the order")
+                return self.finish("stopped", f"{self.planner_calls} planner calls without finishing the order",
+                                   "PLANNER_CALLS")
             raw = self.call_planner()
             try:
                 answer = parse_response(raw)
@@ -313,7 +329,7 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
 
     order is {"order_id": ..., "text": ...}, and a structured order may also give
     "target", the full target tray (DD23, DD25). A plain-language order of the task set
-    never carries the expected tray. variant is "open loop" or "closed loop".
+    never carries the expected tray. variant is "open loop", "closed loop" or "baseline".
     planner returns the raw model answer (see the module docstring), cell is the
     simulated cell, operator a console operator and log a logger.RunLog. protected
     lists the slots the order keeps unchanged (from the task set). expected_plan
@@ -345,4 +361,4 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
         log.event("provider_limit", reason=str(error), planner_calls=run.planner_calls, steps_run=run.steps_run)
         raise
     except ModelTimeout as error:
-        return run.finish("stopped", f"model call {run.planner_calls} timed out: {error} (DD14)")
+        return run.finish("stopped", f"model call {run.planner_calls} timed out: {error} (DD14)", "MODEL_TIMEOUT")

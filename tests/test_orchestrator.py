@@ -19,7 +19,7 @@ from ssm3.orchestrator import (
     run_with_provider_repeats,
     step_budget,
 )
-from ssm3.planner import ModelTimeout
+from ssm3.planner import ModelAnswer, ModelTimeout
 
 
 def test_step_budget_is_twice_the_expected_plan(capability, chapter6_plan):
@@ -125,7 +125,7 @@ def run(cell, variant, planner, operator=None, **options):
 
 def test_open_loop_runs_the_chapter_6_plan(cell, chapter6_plan):
     summary, log, operator = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan)
-    assert summary["outcome"] == "done"
+    assert summary["outcome"] == "done" and "code" not in summary
     assert (summary["steps_run"], summary["planner_calls"], summary["interventions"]) == (9, 1, 0)
     final = summary["final_state"]
     assert final["slots"]["SLOT_2"] == ["SPACER_LONG"]
@@ -134,6 +134,36 @@ def test_open_loop_runs_the_chapter_6_plan(cell, chapter6_plan):
     kinds = [record["event"] for record in log.records]
     assert kinds == ["run_start", "planner_response", "check_result"] + ["step_result"] * 9 + ["run_end"]
     assert operator.messages == []
+
+
+def test_a_planner_without_token_use_logs_none(cell, chapter6_plan):
+    _, log, _ = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan)
+    assert log.of_kind("planner_response")[0]["tokens"] is None
+
+
+def test_every_row_of_table_11_is_in_the_log(cell, chapter6_plan):
+    info = {"model": "openai/gpt-oss-120b", "settings": {"temperature": 0}, "prompt_version": "S2-P2"}
+    log = RunLog("table-11")
+    planner = FakePlanner(json.dumps({"ask": "Which spacer?"}), *[remaining(chapter6_plan)] * 11)
+    run_order(ORDER, "closed loop", planner=lambda *args: _with_tokens(planner(*args)), cell=cell,
+              operator=ScriptedOperator(), log=log, protected=PROTECTED, expected_plan=chapter6_plan, info=info,
+              failures={2: ("pick_failure", {})})
+    start = log.of_kind("run_start")[0]
+    assert start["order_id"] == "K-17" and start["instruction"] == ORDER["text"]            # task ID and instruction
+    assert start["variant"] == "closed loop"                                                  # planner variant
+    assert (start["model"], start["settings"], start["prompt_version"]) == (
+        "openai/gpt-oss-120b", {"temperature": 0}, "S2-P2")                                   # model, settings, prompt
+    assert {"raw", "tokens", "seconds"} <= set(log.of_kind("planner_response")[0])            # plans, tokens, latency
+    assert {"verdict", "code", "reason"} <= set(log.of_kind("check_result")[0])               # check result
+    assert {"status", "message", "state"} <= set(log.of_kind("step_result")[0])               # execution result
+    assert {record["kind"] for record in log.of_kind("feedback")} >= {"injected failure"}     # feedback events
+    assert {"kind", "question", "answer", "wait_seconds"} <= set(log.of_kind("intervention")[0])  # interventions
+    assert log.of_kind("planner_response")[0]["tokens"] == {"prompt": 1, "completion": 1, "total": 2}
+    assert all("time" in record for record in log.records)                                    # timestamps
+
+
+def _with_tokens(raw):
+    return ModelAnswer(raw, {"prompt": 1, "completion": 1, "total": 2})
 
 
 def test_closed_loop_calls_the_planner_after_every_step(cell, chapter6_plan):
@@ -180,7 +210,7 @@ def test_open_loop_stops_safely_at_a_failed_step(cell, chapter6_plan):
     failures = {2: ("pick_failure", {})}
     summary, log, operator = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), failures=failures)
     assert summary["outcome"] == "stopped"
-    assert "not recovered" in summary["reason"]
+    assert "not recovered" in summary["reason"] and summary["code"] == "STEP_FAILED"
     assert summary["steps_run"] == 2
     assert summary["final_state"]["slots"]["SLOT_2"] == ["SPACER_SHORT"]
     assert operator.messages and "stopped" in operator.messages[0]
@@ -209,6 +239,7 @@ def test_a_failure_the_cell_cannot_apply_stops_the_run_before_its_step(cell, cha
     summary, log, _ = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), failures=failures)
     assert summary["outcome"] == "stopped" and summary["steps_run"] == 0
     assert "drop_part failure before step 1 could not be applied" in summary["reason"]
+    assert summary["code"] == "FAILURE_NOT_APPLIED"
     assert log.of_kind("step_result") == [] and log.records[-1]["event"] == "run_end"
 
 
@@ -239,6 +270,7 @@ def test_a_model_timeout_ends_the_run_as_stopped(cell, chapter6_plan):
     summary, log, operator = run(cell, "closed loop", planner, expected_plan=chapter6_plan)
     assert summary["outcome"] == "stopped"
     assert summary["reason"] == "model call 2 timed out: no answer within 60 seconds (DD14)"
+    assert summary["code"] == "MODEL_TIMEOUT"
     assert (summary["steps_run"], summary["planner_calls"]) == (1, 2)
     assert log.records[-1]["event"] == "run_end" and log.of_kind("provider_limit") == []
     assert operator.messages and "stopped" in operator.messages[0]
@@ -251,6 +283,7 @@ def test_a_grip_that_keeps_failing_ends_at_the_step_budget(cell, chapter6_plan):
     assert summary["outcome"] == "stopped"
     # The budget of twice the expected plan limits both the steps and the planner calls (DD14).
     assert summary["reason"] == "18 planner calls without finishing the order"
+    assert summary["code"] == "PLANNER_CALLS"
     assert [r["status"] for r in log.of_kind("step_result")][5:] == ["failed"] * 13
 
 
@@ -317,6 +350,7 @@ def test_a_rejection_after_the_operator_was_asked_stops_the_run(cell):
     assert summary["outcome"] == "stopped"
     assert (summary["planner_calls"], summary["interventions"], summary["steps_run"]) == (4, 1, 0)
     assert summary["final_state"] == cell.state()
+    assert summary["code"] == "REJECTED_PLANS"
     assert operator.messages
 
 
@@ -324,7 +358,7 @@ def test_the_step_budget_stops_a_long_run(cell, chapter6_plan):
     summary, log, _ = run(cell, "open loop", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan[:2])
     assert summary["outcome"] == "stopped"
     assert summary["steps_run"] == 4
-    assert "budget" in summary["reason"]
+    assert "budget" in summary["reason"] and summary["code"] == "STEP_BUDGET"
 
 
 def test_a_planner_that_keeps_asking_is_stopped_too(cell, chapter6_plan):
@@ -363,6 +397,19 @@ def test_run_start_records_the_model_settings_and_prompt_version(cell, chapter6_
 def test_an_unknown_variant_is_an_error(cell):
     with pytest.raises(ValueError):
         run(cell, "half loop", FakePlanner())
+
+
+def test_the_baseline_runs_its_plan_like_the_open_loop(cell, chapter6_plan):
+    summary, log, _ = run(cell, "baseline", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan,
+                          info={"planner": "baseline"})
+    assert (summary["outcome"], summary["steps_run"], summary["planner_calls"]) == ("done", 9, 1)
+    assert log.of_kind("run_start")[0]["variant"] == "baseline"
+
+
+def test_the_baseline_stops_safely_at_a_failed_step(cell, chapter6_plan):
+    summary, _, _ = run(cell, "baseline", FakePlanner(plan(chapter6_plan)), expected_plan=chapter6_plan,
+                        faults=("pick_failure",))
+    assert summary["outcome"] == "stopped" and summary["planner_calls"] == 1
 
 
 def test_a_provider_limit_repeats_the_whole_run_from_a_fresh_cell(cell, chapter6_plan):
