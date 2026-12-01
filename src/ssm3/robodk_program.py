@@ -1,0 +1,329 @@
+"""RoboDK executor: a checked plan becomes a Python program for the letter cell (proposal).
+
+After the client meeting of 23 November 2026, Mrs Johnson and Mr van der Kolk asked
+for generated Python programs that run in RoboDK with preset positions. This module
+is the bridge. It takes a plan in the form of the planner response (Chapter 6),
+checks it again with the checker (Chapter 8, DD5), and writes it as a plain list of
+`cell.pick` and `cell.place` calls. RoboDK runs that program with the Doosan M0609
+and the OnRobot 2FG7 (ssm3.robodk_cell). The language model only chooses the steps,
+as everywhere in this system (DD2). Fixed code writes the program, and nothing the
+model or the operator typed can become code: every name must match NAME and the
+order text only goes into comment lines.
+
+The robot side checks every call once more against the station before the robot
+moves (call_problem below, used by ssm3.robodk_cell.Cell). So a plan is checked
+twice: on the state it was planned for, here, and on the real station, call by call.
+
+move_to and locate are not robot calls in the letter cell: pick and place move the
+arm themselves, and the positions are preset, so nothing needs to be located (no
+camera, as asked on 23 November 2026). They stay in the program as comment lines,
+so the program still shows every step of the plan. A letter position holds one
+tile, so place only accepts the base level.
+
+This module never imports robodk and never calls a model, so the tests and CI can
+use all of it. The letter cell is not in the Design Document yet (DD9 and FR14 make
+RoboDK a Could item), so every choice here is a proposal.
+"""
+
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from ssm3 import functions
+from ssm3.cell import SimulatedCell
+from ssm3.checker import check
+from ssm3.logger import read_log
+
+# Part and position names that may go into a program. Anything else is refused, so a
+# name can never close a string and add code to the program.
+NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+ROBOT_CALLS = ("pick", "place")
+COMMENT_STEPS = ("move_to", "locate")
+
+# The folder with the ssm3 package, so a generated program can import ssm3.robodk_cell.
+SRC = Path(__file__).resolve().parent.parent
+
+# Generated programs go here by default (in .gitignore).
+PROGRAM_FOLDER = SRC.parent / "robodk" / "programs"
+
+
+class PlanRefused(ValueError):
+    """A plan that cannot become a program. Nothing is written and the robot does not move."""
+
+
+# Names and steps
+
+def _name(value, what):
+    if not isinstance(value, str) or not NAME.fullmatch(value):
+        raise PlanRefused(f"{what} {value!r} is not a name of the cell (capital letters, digits and _ only)")
+    return value
+
+
+def robot_calls(plan):
+    """Turn a plan into its program lines, as (function, part, position) or ("#", comment).
+
+    pick(part, source) becomes cell.pick(part, source) and place(part, slot) becomes
+    cell.place(part, slot). move_to and locate become comments. Raises PlanRefused for
+    any other function, a bad name or a place on a level above the base.
+    """
+    if not isinstance(plan, list):
+        raise PlanRefused("the plan is not a list of steps")
+    lines = []
+    for number, step in enumerate(plan, start=1):
+        if not isinstance(step, dict) or not isinstance(step.get("args"), dict):
+            raise PlanRefused(f"step {number} is not a step with function and args")
+        name, args = step.get("function"), step["args"]
+        if name == "pick":
+            lines.append(("pick", _name(args.get("part"), "part"), _name(args.get("source"), "position")))
+        elif name == "place":
+            if args.get("level") not in (None, "base"):
+                raise PlanRefused(f"step {number} places on the {args['level']}, but a letter position holds one tile")
+            lines.append(("place", _name(args.get("part"), "part"), _name(args.get("slot"), "position")))
+        elif name == "move_to":
+            lines.append(("#", f"move_to {_name(args.get('position'), 'position')}"))
+        elif name == "locate":
+            lines.append(("#", f"locate {_name(args.get('part'), 'part')}"))
+        else:
+            raise PlanRefused(f"step {number} uses {name!r}, which is not a robot step")
+    return lines
+
+
+def plan_from_log(path):
+    """The steps that ran with success in a run log, in order, as a plan.
+
+    This works for both variants: the open loop runs one plan, and the closed loop runs
+    the first step of each plan (Chapter 9), so the steps that ran are the plan RoboDK
+    should repeat. A failed step is left out, because it did not change the cell.
+    """
+    return [{"function": record["function"], "args": record["args"]}
+            for record in read_log(path)
+            if record["event"] == "step_result" and record["status"] == "success"]
+
+
+# State
+
+def kit_word(slots):
+    """The word the kit positions read from KIT_1 to the last, with _ for an empty position (proposal).
+
+    slots maps a position to its list of tiles, as in the cell state. A tile LETTER_O_2
+    reads as O, and a part name without _ reads as itself. Only KIT_ followed by a
+    number counts as a kit position.
+    """
+    kits = sorted((name for name in slots if name.startswith("KIT_") and name[4:].isdigit()),
+                  key=lambda name: int(name[4:]))
+    return "".join(_letter(slots[name][0]) if slots[name] else "_" for name in kits)
+
+
+def _letter(tile):
+    parts = tile.split("_")
+    return parts[1] if len(parts) > 1 else tile
+
+
+def _position_key(name):
+    row, _, number = name.rpartition("_")
+    return (row != "TRAY", int(number) if number.isdigit() else 0, name)
+
+
+def capability_from_station(at, holding=None):
+    """A capability file for the letter cell, read from the station, until config/capability_letters.json exists.
+
+    Proposal of the task sheet of 1 December 2026: the TRAY_ and KIT_ positions are slots
+    with one level, the tiles are parts, there are no supply bins, and the return position
+    takes no parts (return_capacity 0), because the tray itself is where tiles go back to.
+    Parts map to no bin. The vocabulary is left empty, because this file is only for checking
+    a plan, not for the order check of DD25.
+    """
+    tiles = sorted([tile for tile in at.values() if tile] + ([holding] if holding else []))
+    return {
+        "positions": {"home": "HOME", "bins": [], "slots": sorted(at, key=_position_key), "return": "RETURN"},
+        "parts": {tile: None for tile in tiles},
+        "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0, "max_steps": 4 * len(tiles)},
+        "vocabulary": {"nouns": ["letter", "tile", "piece"], "parts": {}},
+    }
+
+
+def state_from_station(at, holding, capability):
+    """Build the cell state of Chapter 6 from what the RoboDK station holds.
+
+    at maps every TRAY_ and KIT_ position of the station to its tile or None, and
+    holding is the tile in the gripper or None (ssm3.robodk_cell.Cell). The positions of
+    the station and the slots of the capability file must be the same, otherwise the plan
+    would be made for another cell. The arm starts at home.
+    """
+    slots = capability["positions"]["slots"]
+    if set(at) != set(slots):
+        missing = sorted(set(slots) - set(at))
+        extra = sorted(set(at) - set(slots))
+        raise PlanRefused(f"the station and the capability file differ: not in the station {missing}, "
+                          f"not in the capability file {extra}")
+    return {
+        "bins": {name: [] for name in capability["positions"]["bins"]},
+        "slots": {name: [at[name]] if at[name] else [] for name in slots},
+        "return": [],
+        "gripper": holding,
+        "arm": capability["positions"]["home"],
+    }
+
+
+def final_state(plan, state, capability):
+    """The cell state after the plan, from the simulated cell. Only for a plan the checker accepted."""
+    cell = SimulatedCell(capability, state)
+    for step in plan:
+        if step["function"] != "locate":
+            getattr(functions, step["function"])(cell, **step["args"])
+    return cell.state()
+
+
+def call_problem(function, piece, position, at, holding):
+    """The reason a robot call cannot run on the station now, or None (the robot-side check).
+
+    at maps each position to its tile or None, and holding is the tile in the gripper.
+    The same checks as the letter demo's Cell: a known position, an empty gripper for a
+    pick, the tile on the position it is picked from, the tile in the gripper for a place
+    and a free position to place on.
+    """
+    if position not in at:
+        return f"unknown position {position}"
+    if function == "pick":
+        if holding:
+            return f"the gripper already holds {holding}"
+        if at[position] != piece:
+            return f"{piece} is not on {position} (it holds {at[position] or 'nothing'})"
+        return None
+    if function == "place":
+        if holding != piece:
+            return f"the gripper does not hold {piece}"
+        if at[position]:
+            return f"{position} is taken by {at[position]}"
+        return None
+    return f"{function} is not a robot call"
+
+
+def first_problem(lines, at, holding):
+    """Try the robot calls on a copy of the station. Returns (call number, reason) of the first that fails, or None."""
+    at = dict(at)
+    number = 0
+    for line in lines:
+        if line[0] == "#":
+            continue
+        number += 1
+        function, piece, position = line
+        reason = call_problem(function, piece, position, at, holding)
+        if reason:
+            return number, reason
+        if function == "pick":
+            at[position], holding = None, piece
+        else:
+            at[position], holding = piece, None
+    return None
+
+
+# The program
+
+def _comment(text):
+    """One comment line: whitespace collapsed and only printable characters, so it cannot end the comment."""
+    return "".join(ch for ch in " ".join(str(text).split()) if ch.isprintable())
+
+
+def program_text(plan, order, kit=None, when=None, src=SRC):
+    """The Python program for a plan, as text. The plan must be checked first (write_program does that).
+
+    order is the operator's order in plain words, kit the word the kit will read, when
+    the time of writing and src the folder with the ssm3 package.
+    """
+    lines = robot_calls(plan)
+    when = when or datetime.now()
+    calls = sum(1 for line in lines if line[0] != "#")
+    listed = [f'    ("{line[0]}", "{line[1]}", "{line[2]}"),' for line in lines if line[0] != "#"]
+    body = []
+    for line in lines:
+        if line[0] == "#":
+            body.append(f"    # {line[1]}")
+        else:
+            body.append(f'    cell.{line[0]}("{line[1]}", "{line[2]}")')
+    if not calls:
+        body.append("    pass  # the plan has no robot calls")
+    header = [
+        f"# Order: {_comment(order)}",
+        f"# Written: {when:%d %B %Y %H:%M}",
+        f"# Checked plan: {len(plan)} steps, {calls} robot calls."
+        + (f" The kit will read: {_comment(kit)}" if kit is not None else ""),
+    ]
+    return "\n".join([
+        '"""Robot program for the RoboDK letter cell, written by ssm3.robodk_program.',
+        "",
+        "Fixed code wrote this file from a plan that the checker accepted. The language model",
+        "only chose the steps, it never wrote code. Before the robot moves, all calls are tried",
+        "on the station as it is now, and the cell checks every call again before it runs.",
+        "Run it with RoboDK open: python <this file>",
+        '"""',
+        *header,
+        "import sys",
+        "",
+        f"sys.path.insert(0, {str(src)!r})",
+        "from ssm3.robodk_cell import CellError, connect  # noqa: E402",
+        "from ssm3.robodk_program import first_problem  # noqa: E402",
+        "",
+        "CALLS = [",
+        *listed,
+        "]",
+        "",
+        "cell = connect()",
+        "problem = first_problem(CALLS, cell.at, cell.holding)",
+        "if problem:",
+        '    print(f"Not run, call {problem[0]} does not fit the station: {problem[1]}")',
+        "    sys.exit(1)",
+        "try:",
+        *body,
+        "except CellError as error:",
+        '    print("Stopped, the robot did not do this step:", error)',
+        "    cell.home()",
+        "    sys.exit(1)",
+        "cell.finish()",
+        "",
+    ])
+
+
+def write_program(plan, state, capability, order, *, protected=(), target=None, folder=None, when=None):
+    """Check the plan again, then write it as a program. Returns the path of the program.
+
+    The checker runs here on the state the plan is for, whatever the caller checked
+    before (DD5). Raises PlanRefused when the checker does not answer "run", the plan
+    has a step the letter cell cannot do or the plan ends with a tile in the gripper (a
+    robot program never ends holding a tile, also without a target, proposal). Nothing
+    is written then. A program never overwrites an earlier one.
+    """
+    verdict = check(plan, state, capability, protected, target=target)
+    if verdict["verdict"] != "run":
+        step = f" at step {verdict['step']}" if verdict.get("step") else ""
+        raise PlanRefused(f"the checker answered {verdict['verdict']}{step}, {verdict['code']}: {verdict['reason']}")
+    robot_calls(plan)  # a step the letter cell cannot do fails before anything is written
+    final = final_state(plan, state, capability)
+    if final["gripper"] is not None:
+        raise PlanRefused(f"the plan ends with {final['gripper']} still in the gripper")
+    kit = kit_word(final["slots"]) if any(name.startswith("KIT_") for name in final["slots"]) else None
+    when = when or datetime.now()
+    text = program_text(plan, order, kit=kit, when=when)
+    folder = Path(folder) if folder else PROGRAM_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    for count in range(1, 1000):
+        suffix = "" if count == 1 else f"_{count}"
+        path = folder / f"sort_{when:%Y%m%d_%H%M%S}{suffix}.py"
+        try:
+            with path.open("x", encoding="utf-8") as file:
+                file.write(text)
+            return path
+        except FileExistsError:
+            continue
+    raise PlanRefused(f"too many programs with the name sort_{when:%Y%m%d_%H%M%S} in {folder}")
+
+
+def run_program(path, timeout=600, python=None):
+    """Run a written program in its own Python process and return its exit code (0 when the robot finished).
+
+    RoboDK must be open and the robodk package installed for that Python.
+    """
+    return subprocess.run([python or sys.executable, str(path)], timeout=timeout, check=False).returncode

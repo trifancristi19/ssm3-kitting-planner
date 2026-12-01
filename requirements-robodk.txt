@@ -1,0 +1,2 @@
+# Only for the RoboDK letter cell (scripts/robodk_run.py and ssm3.robodk_cell). CI does not install this.
+robodk==6.0.2

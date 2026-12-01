@@ -1,0 +1,83 @@
+"""Run a checked plan in RoboDK: python scripts/robodk_run.py --plan plan.json (or --log run.jsonl)
+
+Reads which tile stands where from the open RoboDK station (robodk/Letter_Sort_M0609.rdk),
+checks the plan on that state with the checker, writes it as a Python program in
+robodk/programs/, shows the program and runs it. The program checks every call again
+before the robot moves. Nothing here calls a language model.
+
+A plan file is either a list of steps or a planner answer with "plan" (and optionally
+"target" and "order"), in the form of Chapter 6. A run log gives the steps that ran with
+success, so a run of the simulated cell can be repeated in RoboDK.
+
+You need RoboDK and the robodk package (pip install -r requirements-robodk.txt). Open RoboDK
+first: when the robodk package has to start RoboDK itself, this script only ends once RoboDK
+is closed. This file only puts src on the path, so it runs from a fresh clone without
+installing the package.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from ssm3.capability import load_capability  # noqa: E402
+from ssm3.robodk_program import (  # noqa: E402
+    PlanRefused,
+    capability_from_station,
+    plan_from_log,
+    run_program,
+    state_from_station,
+    write_program,
+)
+
+
+def read_plan(args):
+    """The plan, the target (or None) and the order text from --plan or --log. Raises PlanRefused for a bad file."""
+    if args.log:
+        return plan_from_log(args.log), None, args.order or f"repeat of {Path(args.log).name}"
+    data = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+    if isinstance(data, list):
+        return data, None, args.order or Path(args.plan).name
+    if not isinstance(data, dict) or "plan" not in data:
+        raise PlanRefused(f"{args.plan} holds neither a list of steps nor a planner answer with \"plan\"")
+    return data["plan"], data.get("target"), args.order or data.get("order") or Path(args.plan).name
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Check a plan, write it as a RoboDK program and run it.")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--plan", help="a JSON file with a plan or a planner answer")
+    source.add_argument("--log", help="a run log, whose successful steps are repeated")
+    parser.add_argument("--capability", help="the capability file of the letter cell (default: read from the station)")
+    parser.add_argument("--order", help="the order in plain words, for the program header")
+    parser.add_argument("--protected", nargs="*", default=[], help="positions the plan may not change")
+    parser.add_argument("--dry-run", action="store_true", help="write and show the program, but do not run it")
+    args = parser.parse_args(argv)
+
+    from ssm3.robodk_cell import CellError, connect  # imports robodk, so only here
+
+    try:
+        plan, target, order = read_plan(args)
+    except PlanRefused as error:
+        sys.exit(f"Not run: {error}")
+    try:
+        cell = connect()
+    except CellError as error:
+        sys.exit(f"RoboDK: {error}")
+    capability = load_capability(args.capability) if args.capability else capability_from_station(cell.at, cell.holding)
+    try:
+        state = state_from_station(cell.at, cell.holding, capability)
+        path = write_program(plan, state, capability, order, protected=args.protected, target=target)
+    except PlanRefused as error:
+        sys.exit(f"Not run: {error}")
+    print(path.read_text(encoding="utf-8"))
+    print("Written to", path, flush=True)
+    if args.dry_run:
+        return 0
+    return run_program(path)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

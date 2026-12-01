@@ -39,3 +39,6 @@ demo_logs/
 
 # Run logs of the Study 2 runner (scripts/run_study.py)
 study_logs/
+
+# Programs written for the RoboDK letter cell (scripts/robodk_run.py)
+robodk/programs/
