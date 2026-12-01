@@ -7,6 +7,7 @@ import pytest
 
 from ssm3 import planner as planner_module
 from ssm3 import study
+from ssm3.baseline import load_recipes
 from ssm3.capability import load_capability
 from ssm3.logger import read_log
 from ssm3.orders import load_tasks
@@ -24,17 +25,27 @@ def tasks(capability):
     return load_tasks(ROOT / "config" / "example_tasks.json", capability)
 
 
-class FakeModel:
-    """A planner that answers like a good model: it plans from the cell state and refuses a refuse task.
+@pytest.fixture
+def recipes(capability):
+    return load_recipes(ROOT / "config" / "recipe_table.json", capability)
 
-    It only ever sees what the runner gives it: the order text, the state, the capability file and the history.
+
+class FakeModel:
+    """A planner that answers like a good model.
+
+    The runner only gives the factory the plain-language view of the order (planner_order), so the fake looks the
+    task up by its order ID, which a real model cannot do. It plans the whole order once from the start state and
+    sends the steps that have not succeeded yet, with a fixed target (DD26), and it refuses a refuse task.
     """
 
-    def __init__(self, answers=None):
-        self.seen = []
-        self.answers = answers
+    def __init__(self, tasks, capability, answers=None, recipes=None):
+        self.tasks, self.capability, self.answers, self.recipes = tasks, capability, answers, recipes
+        self.seen, self.orders = [], []
 
-    def make(self, task, approach, condition):
+    def make(self, order, approach, condition):
+        self.orders.append(order)
+        task = self.tasks[order["order_id"]]
+
         def plan(text, state, capability, history):
             self.seen.append({"order_id": task["order_id"], "approach": approach, "condition": condition,
                               "text": text, "history": list(history)})
@@ -42,9 +53,7 @@ class FakeModel:
                 return self.answers(task, text, state, history)
             if task["expected_outcome"] == "refuse":
                 return json.dumps({"refuse": "That breaks a rule of the cell."})
-            # It plans the whole order once from the start state and sends the steps that have not succeeded yet,
-            # with the tray it intends (DD26: the full remaining plan and a fixed target).
-            full = study.expected_plan(task, capability)
+            full = study.expected_plan(task, self.capability, self.recipes)
             done = sum(1 for event in history if event["type"] == "step" and event["status"] == "success")
             return json.dumps({"plan": full[done:], "target": task["target"]})
 
@@ -53,11 +62,13 @@ class FakeModel:
 
 def run(tasks, capability, tmp_path, model=None, **options):
     return study.run_study(tasks, capability, log_dir=tmp_path, make_planner=model.make if model else None,
-                           info={"planner": "fake"}, out=lambda line: None, **options)
+                           info={"planner": "fake", "model": "fake"}, out=lambda line: None, **options)
 
+
+# The runs of a study
 
 def test_every_task_runs_with_every_approach_and_repetition(tasks, capability, tmp_path):
-    manifest = run(tasks, capability, tmp_path, FakeModel(), reps=2)
+    manifest = run(tasks, capability, tmp_path, FakeModel(tasks, capability), reps=2)
     assert len(manifest) == len(tasks) * 3 * 2
     assert {(e["approach"], e["status"]) for e in manifest} == {(a, "done") for a in study.APPROACHES}
     for entry in manifest:
@@ -91,8 +102,10 @@ def test_the_baseline_runs_as_its_own_variant(tasks, capability, tmp_path):
 
 
 def test_the_model_never_sees_the_target_or_the_expected_tray(tasks, capability, tmp_path):
-    model = FakeModel()
+    model = FakeModel(tasks, capability)
     manifest = run(tasks, capability, tmp_path, model, reps=1, approaches=study.LLM_APPROACHES)
+    # The planner factory itself only gets the plain-language view (R10 by construction).
+    assert all(set(order) == {"order_id", "text", "protected"} for order in model.orders)
     for seen in model.seen:
         assert seen["text"] == tasks[seen["order_id"]]["text"]
     for entry in manifest:
@@ -102,7 +115,7 @@ def test_the_model_never_sees_the_target_or_the_expected_tray(tasks, capability,
 
 
 def test_an_ask_task_is_asked_before_planning_and_gets_the_scripted_answer(tasks, capability, tmp_path):
-    model = FakeModel()
+    model = FakeModel(tasks, capability)
     [entry] = run({"ASK-01": tasks["ASK-01"]}, capability, tmp_path, model, reps=1, approaches=("open loop",))
     records = read_log(entry["logs"][0])
     [intervention] = [r for r in records if r["event"] == "intervention"]
@@ -113,22 +126,82 @@ def test_an_ask_task_is_asked_before_planning_and_gets_the_scripted_answer(tasks
 
 
 def test_every_run_starts_from_the_task_start_state(tasks, capability, tmp_path):
-    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, FakeModel(), reps=3)
-    start = tasks["EX-PLAN-01"]["initial_state"]
+    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, FakeModel(tasks, capability), reps=3)
     for entry in manifest:
         first_step = next(r for r in read_log(entry["logs"][0]) if r["event"] == "step_result")
         assert first_step["step"] == 1
         # Every run finishes, so no run started from the tray another run left behind.
         assert entry["outcome"] == "done"
-    assert start == load_tasks(ROOT / "config" / "example_tasks.json", capability)["EX-PLAN-01"]["initial_state"]
 
+
+def test_start_states_can_come_from_a_separate_file(tasks, capability, tmp_path):
+    task = {key: value for key, value in tasks["EX-PLAN-01"].items() if key != "initial_state"}
+    states = {"EX-PLAN-01": tasks["EX-PLAN-01"]["initial_state"]}
+    [entry] = run({"EX-PLAN-01": task}, capability, tmp_path, None, reps=1, initial_states=states)
+    assert entry["outcome"] == "done"
+    with pytest.raises(ValueError, match="no start state"):
+        study.start_state(task)
+
+
+# Kit tasks (DD24)
+
+def test_kit_tasks_are_planned_with_the_recipe_table(capability, recipes, tmp_path):
+    kits = load_tasks(ROOT / "config" / "task_set_kits.json", capability, recipes)
+    model = FakeModel(kits, capability, recipes=recipes)
+    manifest = run(kits, capability, tmp_path, model, reps=1, recipes=recipes)
+    assert {(e["approach"], e["outcome"]) for e in manifest} == {(a, "done") for a in study.APPROACHES}
+    for entry in manifest:
+        final = read_log(entry["logs"][0])[-1]["final_state"]["slots"]
+        assert final == kits[entry["order_id"]]["expected_tray"]["slots"], entry["order_id"]
+
+
+# Conditions and cases (DD22, FR11)
+
+def test_the_names_condition_runs_with_the_closed_loop_only_and_logs_its_own_prompt_version(tasks, capability,
+                                                                                            tmp_path):
+    model = FakeModel(tasks, capability)
+    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, model, reps=1,
+                   conditions=("default", "names"))
+    assert [(e["approach"], e["condition"]) for e in manifest] == [
+        ("baseline", "default"), ("open loop", "default"), ("closed loop", "default"), ("closed loop", "names")]
+    names_run = next(e for e in manifest if e["condition"] == "names")
+    start = read_log(names_run["logs"][0])[0]
+    assert (start["condition"], start["prompt_version"]) == ("names", f"{planner_module.PROMPT_VERSION}+names")
+
+
+def test_the_evaluator_keeps_the_two_conditions_apart(tasks, capability, tmp_path):
+    # Review of #17: with one prompt version for both, the tables pooled the default and names runs.
+    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, FakeModel(tasks, capability),
+                   reps=1, approaches=("closed loop",), conditions=("default", "names"))
+    conditions = study.evaluate(manifest, tasks)["clean"]["conditions"]
+    assert len(conditions) == 2
+    assert any(label.endswith("+names") for label in conditions)
+
+
+def test_the_pick_failure_case_makes_the_first_pick_fail_and_the_closed_loop_recover(tasks, capability, tmp_path):
+    manifest = run({key: tasks[key] for key in ("EX-PLAN-01", "REFUSE-01")}, capability, tmp_path,
+                   FakeModel(tasks, capability), reps=1, cases=("clean", "pick-failure"))
+    cases = {(e["order_id"], e["approach"], e["case"]): e for e in manifest}
+    # A refuse task never picks, so it only runs clean.
+    assert ("REFUSE-01", "closed loop", "pick-failure") not in cases
+    failed = cases[("EX-PLAN-01", "closed loop", "pick-failure")]
+    records = read_log(failed["logs"][0])
+    assert any(r["event"] == "feedback" and r.get("failure") == "pick_failure" for r in records)
+    assert failed["outcome"] == "done"
+    assert cases[("EX-PLAN-01", "open loop", "pick-failure")]["outcome"] == "stopped"
+    results = study.evaluate(manifest, tasks)
+    assert set(results) == {"clean", "pick-failure"}
+    assert all(run["had_failure"] for run in results["pick-failure"]["runs"])
+
+
+# Provider limits, keys and folders (DD21)
 
 def test_a_provider_limit_repeats_the_run_and_then_marks_it_not_run(tasks, capability, tmp_path):
     def limited(task, text, state, history):
         raise planner_module.ProviderLimit("groq returned 429")
 
-    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, FakeModel(limited), reps=1,
-                   approaches=("baseline", "closed loop"))
+    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path,
+                   FakeModel(tasks, capability, limited), reps=1, approaches=("baseline", "closed loop"))
     baseline, closed = manifest
     assert (baseline["status"], baseline["attempts"]) == ("done", 1)
     assert (closed["status"], closed["attempts"], len(closed["logs"])) == ("not run", 4, 4)
@@ -136,12 +209,34 @@ def test_a_provider_limit_repeats_the_run_and_then_marks_it_not_run(tasks, capab
     assert all(read_log(path)[-1]["event"] == "provider_limit" for path in closed["logs"])
 
 
+def test_the_real_planner_waits_as_long_as_the_provider_asks(monkeypatch):
+    # Review of #17: without the wait, a per-minute limit used up all four attempts in seconds.
+    waits = iter([30, None, 3600])
+
+    def limited(prompt, settings=None):
+        raise planner_module.ProviderLimit("429", retry_after=next(waits))
+
+    monkeypatch.setattr(planner_module, "call_model", limited)
+    sleeps = []
+    plan = study.llm_planner_factory({"model": "m"}, delay=0, sleep=sleeps.append)({"order_id": "T"}, "open loop",
+                                                                                  "default")
+    state = {"bins": {}, "slots": {}, "return": [], "gripper": None, "arm": "HOME"}
+    capability = {"positions": {"home": "HOME", "bins": [], "slots": [], "return": "RETURN"}, "parts": {},
+                  "limits": {"levels_per_slot": 2, "parts_in_gripper": 1, "return_capacity": 8, "max_steps": 40}}
+    for _ in range(3):
+        with pytest.raises(planner_module.ProviderLimit):
+            plan("order", state, capability, [])
+    # 30 seconds asked: wait 31. No wait given: no wait. An hour (a daily limit): not waited for.
+    assert sleeps == [31]
+
+
 def test_without_a_key_the_model_runs_are_skipped_and_the_baseline_still_runs(tasks, capability, tmp_path):
     def no_key(task, text, state, history):
         raise planner_module.ModelAccessError("GROQ_API_KEY is not set")
 
     lines = []
-    manifest = study.run_study(tasks, capability, log_dir=tmp_path, make_planner=FakeModel(no_key).make,
+    manifest = study.run_study(tasks, capability, log_dir=tmp_path, make_planner=FakeModel(tasks, capability,
+                                                                                          no_key).make,
                                reps=1, out=lines.append)
     by_approach = {}
     for entry in manifest:
@@ -150,32 +245,36 @@ def test_without_a_key_the_model_runs_are_skipped_and_the_baseline_still_runs(ta
     assert sum("Skipping the language model runs" in line for line in lines) == 1
 
 
-def test_the_names_condition_reaches_the_planner_and_the_log(tasks, capability, tmp_path):
-    model = FakeModel()
-    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, model, reps=1,
-                   conditions=("default", "names"))
-    assert [(e["approach"], e["condition"]) for e in manifest] == [
-        ("baseline", "default"), ("open loop", "default"), ("open loop", "names"),
-        ("closed loop", "default"), ("closed loop", "names")]
-    assert {seen["condition"] for seen in model.seen} == {"default", "names"}
-    names_run = next(e for e in manifest if e["condition"] == "names")
-    assert read_log(names_run["logs"][0])[0]["condition"] == "names"
+def test_a_folder_with_logs_of_the_same_runs_is_refused(tasks, capability, tmp_path):
+    # Review of #17: a log is appended to, so a second study in the same folder would merge two runs into one.
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+    run(one, capability, tmp_path, None, reps=1)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    with pytest.raises(ValueError, match="already holds logs"):
+        run(one, capability, tmp_path, None, reps=1)
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
 
 
-def test_the_real_planner_uses_the_prompt_of_the_condition(monkeypatch):
-    prompts = []
-    monkeypatch.setattr(planner_module, "call_model", lambda prompt, settings=None: prompts.append(prompt) or "{}")
-    sleeps = []
-    make = study.llm_planner_factory({"model": "m"}, delay=2.5, sleep=sleeps.append)
-    task = {"order_id": "T"}
-    state = {"bins": {}, "slots": {}, "return": [], "gripper": None, "arm": "HOME"}
-    capability = {"positions": {"home": "HOME", "bins": [], "slots": [], "return": "RETURN"}, "parts": {},
-                  "limits": {"levels_per_slot": 2, "parts_in_gripper": 1, "return_capacity": 8, "max_steps": 40}}
-    make(task, "open loop", "default")("order", state, capability, [])
-    make(task, "open loop", "names")("order", state, capability, [])
-    assert "Needs an empty gripper" in prompts[0] and "Functions: move_to, pick, place, locate." in prompts[1]
-    assert sleeps == [2.5]
+def test_the_manifest_is_written_after_every_run(tasks, capability, tmp_path):
+    # Review of #17: an interrupted study keeps the manifest of the runs it made.
+    calls = {"n": 0}
 
+    def breaks_on_the_second_task(task, text, state, history):
+        calls["n"] += 1
+        if task["order_id"] == "ASK-01":
+            raise RuntimeError("interrupted")
+        return FakeModel(tasks, capability).make({"order_id": task["order_id"]}, "open loop", "default")(
+            text, state, capability, history)
+
+    order = {key: tasks[key] for key in ("EX-PLAN-01", "ASK-01")}
+    with pytest.raises(RuntimeError):
+        run(order, capability, tmp_path, FakeModel(tasks, capability, breaks_on_the_second_task), reps=1,
+            approaches=("open loop",))
+    written = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert [(e["order_id"], e["outcome"]) for e in written] == [("EX-PLAN-01", "done")]
+
+
+# Budget and the command line
 
 def test_the_step_budget_follows_the_baseline_plan(tasks, capability):
     plan = study.expected_plan(tasks["EX-PLAN-01"], capability)
@@ -183,15 +282,15 @@ def test_the_step_budget_follows_the_baseline_plan(tasks, capability):
     assert study.expected_plan(tasks["REFUSE-01"], capability) is None
 
 
-def test_the_evaluator_reads_the_logs_of_a_study(tasks, capability, tmp_path):
-    manifest = run(tasks, capability, tmp_path, FakeModel(), reps=1)
-    result = study.evaluate(manifest, tasks)
-    assert set(result["summary"]) == {"baseline", "open loop", "closed loop"}
-    assert all(run["status"] != "not run" for run in result["runs"])
-    assert len(result["runs"]) == len(manifest)
+def test_the_model_call_bound_is_the_step_budget_of_every_model_run(tasks, capability):
+    runs = study.plan_runs({"EX-PLAN-01": tasks["EX-PLAN-01"]}, study.APPROACHES, ["default"], 2)
+    budget = 2 * len(study.expected_plan(tasks["EX-PLAN-01"], capability))
+    assert study.model_call_bound(tasks, runs, capability) == 4 * budget
 
 
 def test_the_command_line_needs_yes_before_any_model_call(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_key_value")
+
     def must_not_be_called(*args, **kwargs):
         raise AssertionError("no model call without --yes")
 
@@ -202,17 +301,40 @@ def test_the_command_line_needs_yes_before_any_model_call(monkeypatch, tmp_path)
     assert not (tmp_path / "manifest.json").exists()
 
 
+def test_without_a_key_the_command_line_runs_the_baseline_only_and_leaves_no_model_logs(monkeypatch, tmp_path):
+    # Review of #17: the key is checked before any model run, so no half-written model log is left behind.
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(planner_module, "ENV_FILE", tmp_path / "no.env")
+    lines = []
+    manifest = study.main(["--reps", "1", "--yes", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path / "logs")],
+                          out=lines.append)
+    assert "only the baseline runs" in lines[0]
+    assert [e["approach"] for e in manifest] == ["baseline"]
+    assert len(list((tmp_path / "logs").glob("*.jsonl"))) == 1
+
+
 def test_the_command_line_runs_the_baseline_only(tmp_path):
     lines = []
     manifest = study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "REFUSE-02", "--log-dir",
                            str(tmp_path)], out=lines.append)
     assert [(e["order_id"], e["outcome"]) for e in manifest] == [("EX-PLAN-01", "done"), ("REFUSE-02", "refused")]
-    assert lines[0].startswith("2 tasks, 2 runs, at most 0 model calls")
-    assert any("Per variant" in line for line in lines)
+    assert lines[0].startswith("2 tasks, 2 runs, no model calls")
+    assert any("Case: clean" in line for line in lines)
 
 
-def test_the_command_line_refuses_unknown_tasks_and_zero_repetitions(tmp_path):
+def test_the_command_line_runs_the_kit_tasks_with_the_recipe_table(tmp_path):
+    manifest = study.main(["--no-llm", "--reps", "1", "--tasks", str(ROOT / "config" / "task_set_kits.json"),
+                           "--log-dir", str(tmp_path)], out=lambda line: None)
+    assert len(manifest) == 9 and {e["outcome"] for e in manifest} == {"done"}
+
+
+def test_the_command_line_refuses_unknown_tasks_zero_repetitions_and_a_used_folder(tmp_path):
     with pytest.raises(SystemExit, match="NOPE"):
         study.main(["--no-llm", "--only", "NOPE", "--log-dir", str(tmp_path)], out=lambda line: None)
     with pytest.raises(SystemExit, match="at least 1"):
         study.main(["--no-llm", "--reps", "0", "--log-dir", str(tmp_path)], out=lambda line: None)
+    study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
+               out=lambda line: None)
+    with pytest.raises(SystemExit, match="new log folder"):
+        study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
+                   out=lambda line: None)

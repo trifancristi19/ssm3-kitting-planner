@@ -1,30 +1,43 @@
 """Study 2 runner: every task of the task set with the baseline, the open loop and the closed loop.
 
 Design Document, Chapters 8 to 11. The runner reads the task set with the loader of
-DD23 (orders.load_tasks) and runs every task with every approach and every condition
-a number of times, each run from the task's own start state, through the same cell,
-checker, orchestrator loop and run log. It writes one log per run and a manifest of
-all runs, and ends with the tables of the evaluator, so every number can be traced
-back to its run (FR12).
+DD23 (orders.load_tasks, with the recipe table of DD24 for kit tasks) and runs every
+task with every approach, condition and case a number of times, each run from the
+task's own start state, through the same cell, checker, orchestrator loop and run
+log. It writes one log per run and keeps a manifest of all runs up to date after
+every run, and ends with the tables of the evaluator, so every number can be traced
+back to its run (FR12). This is the one runner of the project. experiment.py was
+dropped in #16 and its pick failure case moved here.
 
 - The language model gets only the plain-language view of the order: the order ID,
   the text and the protected slots, never the target or the expected tray
-  (orders.planner_order, DD23, risk R10). The operator answers of the task are
-  played by the scripted operator (DD15).
-- The baseline gets the structured order (orders.baseline_order) and plans with the
-  layout comparison of baseline.py, without a model (Chapter 11). It skips the
-  ambiguity question (DD25), so its order text is left empty. A target that breaks a
-  rule of the cell (DD25) or that the layout comparison cannot build is refused by
-  the baseline itself (proposal). The recipe table of DD24 is used once it exists.
-- The conditions are the pilot conditions of DD22 for the language model: "default"
-  and "names", the prompt that lists only the function names. The coarser library is
-  not built yet. The baseline runs once per repetition, whatever the condition.
+  (orders.planner_order, DD23, risk R10). The planner factory itself only gets that
+  view, so no planner can read more. The operator answers of the task are played by
+  the scripted operator (DD15).
+- The baseline gets the structured order (orders.baseline_order) and plans it with
+  baseline.plan_from_order: the recipe of its kit_id, else its target (Chapter 11,
+  DD24). It skips the ambiguity question (DD25), so its order text is left empty. A
+  target that breaks a rule of the cell (DD25) or that cannot be built is refused by
+  the baseline itself (proposal).
+- Conditions are the pilot conditions of DD22: "default", and "names", the prompt
+  that lists only the function names. The pilot runs "names" with the closed loop
+  only (DD22), and its runs carry the prompt version "<version>+names", so the
+  evaluator keeps them apart. The coarser library is not built yet.
+- Cases: "clean", and "pick-failure", where the gripper misses the first pick of
+  the run (an armed fault, FR11), so the recovery measure has runs to measure. A
+  refuse task never picks, so it only runs clean. The evaluator scores every case
+  separately, because a failure case would otherwise lower the task success of the
+  approaches that cannot recover.
 - The step budget of a task is twice the baseline plan for a task the baseline can
   build, else max_steps of the capability file (DD14, DD21, proposal).
 - A run that hits a provider limit is repeated at most three times from a fresh cell,
   each attempt with its own log, and is marked not run after that (DD21). When the
-  key is missing, the language model runs are skipped with the reason, and the
-  baseline still runs.
+  provider says how long to wait (at most two minutes), the runner waits that long
+  plus a second before the next attempt. When the key is missing, the command line
+  runs the baseline only and says why.
+- The runner refuses to write into a folder that already holds a log of the same
+  run, because a log is appended to and two studies in one file would count as one
+  run. Redo not-run runs in a new folder.
 
 Every model call uses the free-tier limit of the key's owner, so the command line
 prints how many runs and at most how many model calls a study needs, and starts the
@@ -32,7 +45,8 @@ language model runs only with --yes. The tests never call a model: they give the
 runner a fake planner.
 
     .venv\\Scripts\\python scripts\\run_study.py --no-llm --reps 1
-    .venv\\Scripts\\python scripts\\run_study.py --reps 5 --yes
+    .venv\\Scripts\\python scripts\\run_study.py --tasks config\\task_set_kits.json --no-llm --reps 1
+    .venv\\Scripts\\python scripts\\run_study.py --reps 5 --cases clean pick-failure --yes
 """
 
 import argparse
@@ -43,7 +57,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ssm3 import planner as planner_module
-from ssm3.baseline import plan_from_layout
+from ssm3.baseline import RECIPE_FILE, load_recipes, plan_from_order, recipe
 from ssm3.capability import load_capability
 from ssm3.cell import SimulatedCell
 from ssm3.checker import rule_override, tray_shape_problem
@@ -61,28 +75,51 @@ DEFAULT_LOG_DIR = ROOT / "study_logs"
 BASELINE, OPEN, CLOSED = "baseline", "open loop", "closed loop"
 APPROACHES = (BASELINE, OPEN, CLOSED)
 LLM_APPROACHES = (OPEN, CLOSED)
-# The pilot conditions of DD22 for the language model, as the function_detail of the prompt builder.
+# The pilot conditions of DD22, as the function_detail of the prompt builder, and the loops each one runs with.
 CONDITIONS = {"default": "full", "names": "names"}
+CONDITION_LOOPS = {"default": LLM_APPROACHES, "names": (CLOSED,)}
+# The cases: faults armed for the run (FR11). A pick failure makes the first pick of the run fail.
+CASES = {"clean": (), "pick-failure": ("pick_failure",)}
 # Five repetitions per task and condition (Chapter 8, proposal).
 REPETITIONS = 5
 # Seconds between two model calls, as in the model tests.
 DELAY = 2.5
+# The longest wait the runner accepts from a provider before the next attempt. A longer wait, such as a daily
+# limit, is not waited for: the attempt fails at once (proposal).
+MAX_PROVIDER_WAIT = 120
+
+
+def start_state(task, initial_states=None):
+    """The start state of a task: its own initial_state, or the one loaded separately for its order ID (DD23)."""
+    if task.get("initial_state") is not None:
+        return task["initial_state"]
+    if initial_states and task["order_id"] in initial_states:
+        return initial_states[task["order_id"]]
+    raise ValueError(f"task {task['order_id']} has no start state")
+
+
+def prompt_label(condition):
+    """The prompt version a run of this condition logs, so the evaluator groups the conditions apart (DD22)."""
+    return planner_module.PROMPT_VERSION if condition == "default" else f"{planner_module.PROMPT_VERSION}+{condition}"
 
 
 # Planners
 
-def baseline_planner(task):
-    """The non-LLM planner on the structured order of the task (Chapter 11, DD4)."""
+def baseline_planner(task, recipes=None):
+    """The non-LLM planner on the structured order of the task (Chapter 11, DD4, DD24)."""
     order = baseline_order(task)
 
     def plan(text, state, capability, history):
-        target = order["target"]
+        try:
+            target = recipe(order["kit_id"], recipes) if order.get("kit_id") else order["target"]
+        except ValueError as error:
+            return json.dumps({"refuse": str(error)})
         problem = tray_shape_problem(target, capability) or rule_override(target, state, capability,
                                                                           order["protected"])
         if problem:
             return json.dumps({"refuse": problem})
         try:
-            steps = plan_from_layout(order, state, capability)["plan"]
+            steps = plan_from_order(order, state, capability, recipes)["plan"]
         except ValueError as error:
             return json.dumps({"refuse": str(error)})
         return json.dumps({"plan": steps, "target": target})
@@ -91,135 +128,183 @@ def baseline_planner(task):
 
 
 def llm_planner_factory(settings, delay=DELAY, sleep=time.sleep):
-    """Return make(task, approach, condition) for the real model, with a pause between two model calls."""
+    """Return make(order, approach, condition) for the real model.
+
+    order is the plain-language view of the task (planner_order). The planner waits delay seconds between two
+    model calls, and after a provider limit with a wait of at most MAX_PROVIDER_WAIT seconds it waits that long
+    plus one second before the limit ends the attempt, so the next attempt does not use itself up at once.
+    """
     calls = {"n": 0}
 
-    def make(task, approach, condition):
+    def make(order, approach, condition):
         inner = planner_module.llm_planner(settings, function_detail=CONDITIONS[condition])
 
         def plan(*args):
             if calls["n"] and delay:
                 sleep(delay)
             calls["n"] += 1
-            return inner(*args)
+            try:
+                return inner(*args)
+            except ProviderLimit as error:
+                if error.retry_after is not None and error.retry_after <= MAX_PROVIDER_WAIT:
+                    sleep(error.retry_after + 1)
+                raise
 
         return plan
 
     return make
 
 
-def expected_plan(task, capability):
+def expected_plan(task, capability, recipes=None, initial_states=None):
     """The baseline plan of a task from its start state, or None when the baseline would refuse it."""
-    raw = json.loads(baseline_planner(task)(None, task["initial_state"], capability, []))
+    raw = json.loads(baseline_planner(task, recipes)(None, start_state(task, initial_states), capability, []))
     return raw.get("plan")
 
 
 # Runs
 
-def run_name(task_id, approach, condition, rep, attempt=1):
-    name = f"{task_id}-{approach.replace(' ', '-')}-{condition}-r{rep}"
+def run_name(task_id, approach, condition, case, rep, attempt=1):
+    name = f"{task_id}-{approach.replace(' ', '-')}-{condition}-{case}-r{rep}"
     return name if attempt == 1 else f"{name}-attempt-{attempt}"
 
 
-def run_one(task, approach, condition, rep, *, capability, log_dir, planner, info):
+def plan_runs(tasks, approaches, conditions, reps, cases=("clean",)):
+    """The runs of a study, in order: every task, then every approach, condition, case and repetition.
+
+    The baseline runs once per case and repetition, whatever the condition. A condition only runs with its loops
+    (CONDITION_LOOPS), and a refuse task only runs clean, because it never picks.
+    """
+    runs = []
+    for task_id, task in tasks.items():
+        for approach in approaches:
+            if approach == BASELINE:
+                chosen = ["default"]
+            else:
+                chosen = [condition for condition in conditions if approach in CONDITION_LOOPS[condition]]
+            for condition in chosen:
+                for case in cases:
+                    if case != "clean" and task["expected_outcome"] == "refuse":
+                        continue
+                    for rep in range(1, reps + 1):
+                        runs.append((task_id, approach, condition, case, rep))
+    return runs
+
+
+def model_call_bound(tasks, runs, capability, recipes=None, initial_states=None):
+    """At most how many model calls the runs need, without provider repeats.
+
+    The orchestrator stops a run once it has called the planner as often as the run's step budget, so a language
+    model run needs at most its step budget in model calls (DD14, DD21). The baseline calls no model.
+    """
+    total = 0
+    for task_id, approach, _, _, _ in runs:
+        if approach != BASELINE:
+            total += step_budget(capability, expected_plan(tasks[task_id], capability, recipes, initial_states))
+    return total
+
+
+def _existing_logs(log_dir, runs):
+    names = {run_name(task_id, approach, condition, case, rep) for task_id, approach, condition, case, rep in runs}
+    return sorted(path.name for path in Path(log_dir).glob("*.jsonl")
+                  if path.stem in names or path.stem.split("-attempt-")[0] in names)
+
+
+def run_one(task, approach, condition, case, rep, *, capability, log_dir, planner, info, recipes=None,
+            initial_states=None):
     """Run one task once with one approach, repeated after a provider limit (DD21). Returns the manifest entry."""
     attempts = itertools.count(1)
-    budget_plan = expected_plan(task, capability)
+    budget_plan = expected_plan(task, capability, recipes, initial_states)
+    state = start_state(task, initial_states)
     logs = []
 
     def attempt():
         number = next(attempts)
-        log = RunLog(run_name(task["order_id"], approach, condition, rep, number), folder=log_dir)
+        log = RunLog(run_name(task["order_id"], approach, condition, case, rep, number), folder=log_dir)
         logs.append(log)
         if approach == BASELINE:
             # The structured order, with an empty text, because the baseline skips the ambiguity check (DD25).
             order = {**baseline_order(task), "text": ""}
         else:
             order = planner_order(task)
-        return run_order(order, approach, planner=planner, cell=SimulatedCell(capability, task["initial_state"]),
+        return run_order(order, approach, planner=planner, cell=SimulatedCell(capability, state),
                          operator=ScriptedOperator(task.get("operator_answers", [])), log=log,
-                         protected=task["protected"], expected_plan=budget_plan,
-                         info={**info, "condition": condition, "repetition": rep, "attempt": number})
+                         protected=task["protected"], expected_plan=budget_plan, faults=CASES[case],
+                         info={**info, "condition": condition, "case": case, "repetition": rep, "attempt": number})
 
     result = run_with_provider_repeats(attempt)
     summary = result["result"] or {}
-    return {"order_id": task["order_id"], "approach": approach, "condition": condition, "repetition": rep,
-            "status": result["status"], "attempts": result["attempts"], "outcome": summary.get("outcome"),
-            "reason": summary.get("reason"), "steps_run": summary.get("steps_run"),
+    return {"order_id": task["order_id"], "approach": approach, "condition": condition, "case": case,
+            "repetition": rep, "status": result["status"], "attempts": result["attempts"],
+            "outcome": summary.get("outcome"), "reason": summary.get("reason"), "steps_run": summary.get("steps_run"),
             "planner_calls": summary.get("planner_calls"), "logs": [str(log.path) for log in logs]}
 
 
-def plan_runs(tasks, approaches, conditions, reps):
-    """The runs of a study, in order: every task, then every approach, condition and repetition."""
-    runs = []
-    for task_id in tasks:
-        for approach in approaches:
-            for condition in (["default"] if approach == BASELINE else conditions):
-                for rep in range(1, reps + 1):
-                    runs.append((task_id, approach, condition, rep))
-    return runs
+def _write_manifest(path, earlier, manifest):
+    path.write_text(json.dumps(earlier + manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
-def model_call_bound(tasks, runs, capability):
-    """At most how many model calls the runs need, without provider repeats.
-
-    The open loop calls the model at most once per step of its budget plus the operator questions, and the
-    closed loop once per step of its budget plus one. Both stop at the step budget (DD14, DD21).
-    """
-    total = 0
-    for task_id, approach, _, _ in runs:
-        if approach == BASELINE:
-            continue
-        budget = step_budget(capability, expected_plan(tasks[task_id], capability))
-        total += budget + 1
-    return total
-
-
-def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default",), reps=REPETITIONS,
-              log_dir=DEFAULT_LOG_DIR, make_planner=None, info=None, out=print):
+def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default",), cases=("clean",),
+              reps=REPETITIONS, log_dir=DEFAULT_LOG_DIR, make_planner=None, info=None, recipes=None,
+              initial_states=None, out=print):
     """Run the study and return the manifest, one entry per run.
 
-    make_planner(task, approach, condition) returns the planner of a language model run. Without it, only the
-    baseline runs. A ModelAccessError (no key) skips the remaining language model runs with the reason.
+    make_planner(order, approach, condition) returns the planner of a language model run, from the plain-language
+    view of the order only. Without it, only the baseline runs. A ModelAccessError skips the remaining language
+    model runs with the reason. The manifest, manifest.json (not .jsonl, so "*.jsonl" in the folder holds only run
+    logs), is written after every run, so an interrupted study keeps it.
     """
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     if make_planner is None:
         approaches = [approach for approach in approaches if approach == BASELINE]
+    runs = plan_runs(tasks, approaches, conditions, reps, cases)
+    clash = _existing_logs(log_dir, runs)
+    if clash:
+        raise ValueError(f"{log_dir} already holds logs of these runs ({', '.join(clash[:3])}"
+                         f"{', ...' if len(clash) > 3 else ''}). Use a new log folder.")
+    path = log_dir / "manifest.json"
+    earlier = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     manifest, skipped = [], None
-    for task_id, approach, condition, rep in plan_runs(tasks, approaches, conditions, reps):
+    for task_id, approach, condition, case, rep in runs:
         task = tasks[task_id]
+        head = {"order_id": task_id, "approach": approach, "condition": condition, "case": case, "repetition": rep}
         if approach != BASELINE and skipped:
-            manifest.append({"order_id": task_id, "approach": approach, "condition": condition, "repetition": rep,
-                             "status": "skipped", "reason": skipped, "logs": []})
+            manifest.append({**head, "status": "skipped", "reason": skipped, "logs": []})
+            _write_manifest(path, earlier, manifest)
             continue
-        planner = baseline_planner(task) if approach == BASELINE else make_planner(task, approach, condition)
-        run_info = {"approach": approach, **({"planner": "baseline"} if approach == BASELINE else (info or {}))}
+        if approach == BASELINE:
+            planner, run_info = baseline_planner(task, recipes), {"approach": approach, "planner": "baseline"}
+        else:
+            planner = make_planner(planner_order(task), approach, condition)
+            run_info = {"approach": approach, **(info or {}), "prompt_version": prompt_label(condition)}
         try:
-            entry = run_one(task, approach, condition, rep, capability=capability, log_dir=log_dir,
-                            planner=planner, info=run_info)
+            entry = run_one(task, approach, condition, case, rep, capability=capability, log_dir=log_dir,
+                            planner=planner, info=run_info, recipes=recipes, initial_states=initial_states)
         except planner_module.ModelAccessError as error:
             skipped = f"the language model cannot be used: {error}"
             out(f"Skipping the language model runs, {skipped}")
-            manifest.append({"order_id": task_id, "approach": approach, "condition": condition, "repetition": rep,
-                             "status": "skipped", "reason": skipped, "logs": []})
+            manifest.append({**head, "status": "skipped", "reason": skipped, "logs": []})
+            _write_manifest(path, earlier, manifest)
             continue
         manifest.append(entry)
-        out(f"{task_id:<12} {approach:<12} {condition:<8} rep {rep}: {entry['status']}, "
+        _write_manifest(path, earlier, manifest)
+        out(f"{task_id:<12} {approach:<12} {condition:<8} {case:<12} rep {rep}: {entry['status']}, "
             f"{entry['outcome'] or '-'}" + (f" ({entry['attempts']} attempts)" if entry["attempts"] > 1 else ""))
-    # manifest.json, not .jsonl, so "*.jsonl" in the folder matches only run logs (for scripts/evaluate.py).
-    path = log_dir / "manifest.json"
-    earlier = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-    path.write_text(json.dumps(earlier + manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return manifest
 
 
 def evaluate(manifest, tasks):
-    """The measures of the evaluator for the runs of this study (every log, also the attempts after a limit)."""
-    logs = [path for entry in manifest for path in entry["logs"]]
-    if not logs:
-        return None
-    return compute_measures(logs, {task_id: evaluator_task(task) for task_id, task in tasks.items()})
+    """The measures of the evaluator for the runs of this study, per case: {case: result} (FR12).
+
+    Every log is scored, also the attempts after a provider limit, which the evaluator lists as not run.
+    """
+    task_set = {task_id: evaluator_task(task) for task_id, task in tasks.items()}
+    results = {}
+    for case in CASES:
+        logs = [path for entry in manifest if entry.get("case", "clean") == case for path in entry["logs"]]
+        if logs:
+            results[case] = compute_measures(logs, task_set)
+    return results
 
 
 # Command line
@@ -228,13 +313,17 @@ def main(argv=None, out=print, sleep=time.sleep):
     parser = argparse.ArgumentParser(description="Run every task with the baseline, open loop and closed loop")
     parser.add_argument("--tasks", default=str(DEFAULT_TASKS), help="task file in the format of DD23")
     parser.add_argument("--capability", default=str(DEFAULT_CAPABILITY), help="capability file")
+    parser.add_argument("--recipes", default=str(RECIPE_FILE), help="recipe table of DD24, for kit tasks")
+    parser.add_argument("--initial-states", help="JSON file of start states by order ID, for tasks without one")
     parser.add_argument("--approaches", nargs="+", choices=("baseline", "open", "closed"),
                         default=["baseline", "open", "closed"], help="which approaches to run")
     parser.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS), default=["default"],
-                        help="pilot conditions of DD22 for the language model")
+                        help="pilot conditions of DD22 (names runs with the closed loop only)")
+    parser.add_argument("--cases", nargs="+", choices=tuple(CASES), default=["clean"],
+                        help="clean, and pick-failure for the recovery measure")
     parser.add_argument("--reps", type=int, default=REPETITIONS, help=f"repetitions per run ({REPETITIONS})")
     parser.add_argument("--only", nargs="+", metavar="ORDER_ID", help="run only these tasks")
-    parser.add_argument("--log-dir", help="folder for the run logs (study_logs/<date-time> by default)")
+    parser.add_argument("--log-dir", help="new folder for the run logs (study_logs/<date-time> by default)")
     parser.add_argument("--no-llm", action="store_true", help="run the baseline only, no model call")
     parser.add_argument("--local", action="store_true", help="use a local model through Ollama instead of Groq")
     parser.add_argument("--model", help="model ID, by default the one in planner.DEFAULT_SETTINGS")
@@ -245,7 +334,11 @@ def main(argv=None, out=print, sleep=time.sleep):
         raise SystemExit("--reps must be at least 1")
 
     capability = load_capability(args.capability)
-    tasks = load_tasks(args.tasks, capability)
+    recipes = load_recipes(args.recipes, capability)
+    initial_states = None
+    if args.initial_states:
+        initial_states = json.loads(Path(args.initial_states).read_text(encoding="utf-8"))
+    tasks = load_tasks(args.tasks, capability, recipes, initial_states)
     if args.only:
         unknown = [task_id for task_id in args.only if task_id not in tasks]
         if unknown:
@@ -255,33 +348,45 @@ def main(argv=None, out=print, sleep=time.sleep):
     approaches = [names[name] for name in args.approaches]
     if args.no_llm:
         approaches = [BASELINE]
-    runs = plan_runs(tasks, approaches, args.conditions, args.reps)
-    calls = model_call_bound(tasks, runs, capability)
-    out(f"{len(tasks)} tasks, {len(runs)} runs, at most {calls} model calls (without provider repeats).")
 
     make_planner, info = None, None
     if any(approach in LLM_APPROACHES for approach in approaches):
         settings = planner_module.settings_for(args.local, args.model)
-        if not args.yes:
-            out(f"The language model runs use the free-tier limit of {planner_module.provider_name(settings)}. "
-                "Run again with --yes to start them, or with --no-llm for the baseline only.")
-            return []
-        delay = args.delay if args.delay is not None else (0 if args.local else DELAY)
-        make_planner = llm_planner_factory(settings, delay, sleep)
-        info = {"planner": "llm", "model": settings["model"], "provider": settings["provider"],
-                "prompt_version": planner_module.PROMPT_VERSION,
-                "settings": {key: value for key, value in settings.items() if key != "base_url"}}
+        try:
+            planner_module.check_access(settings)
+        except planner_module.ModelAccessError as error:
+            out(f"The language model cannot be used ({error}), so only the baseline runs.")
+            approaches = [BASELINE]
+        else:
+            runs = plan_runs(tasks, approaches, args.conditions, args.reps, args.cases)
+            calls = model_call_bound(tasks, runs, capability, recipes, initial_states)
+            out(f"{len(tasks)} tasks, {len(runs)} runs, at most {calls} model calls (without provider repeats).")
+            if not args.yes:
+                out(f"The language model runs use the free-tier limit of {planner_module.provider_name(settings)}. "
+                    "Run again with --yes to start them, or with --no-llm for the baseline only.")
+                return []
+            delay = args.delay if args.delay is not None else (0 if args.local else DELAY)
+            make_planner = llm_planner_factory(settings, delay, sleep)
+            info = {"planner": "llm", "model": settings["model"], "provider": settings["provider"],
+                    "settings": {key: value for key, value in settings.items() if key != "base_url"}}
+    if make_planner is None:
+        runs = plan_runs(tasks, approaches, args.conditions, args.reps, args.cases)
+        out(f"{len(tasks)} tasks, {len(runs)} runs, no model calls (baseline only).")
 
     log_dir = Path(args.log_dir) if args.log_dir else DEFAULT_LOG_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
-    manifest = run_study(tasks, capability, approaches=approaches, conditions=args.conditions, reps=args.reps,
-                         log_dir=log_dir, make_planner=make_planner, info=info, out=out)
+    try:
+        manifest = run_study(tasks, capability, approaches=approaches, conditions=args.conditions,
+                             cases=args.cases, reps=args.reps, log_dir=log_dir, make_planner=make_planner,
+                             info=info, recipes=recipes, initial_states=initial_states, out=out)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     out(f"Run logs and manifest.json are in {log_dir.resolve()}")
-    result = evaluate(manifest, tasks)
-    if result:
+    for case, result in evaluate(manifest, tasks).items():
+        out(f"\n== Case: {case} ==")
         out(format_table(result))
     return manifest
 
 
-__all__ = ["APPROACHES", "CONDITIONS", "ProviderLimit", "REPETITIONS", "baseline_planner", "evaluate",
-           "expected_plan", "llm_planner_factory", "main", "model_call_bound", "plan_runs", "run_one",
-           "run_study"]
+__all__ = ["APPROACHES", "CASES", "CONDITIONS", "ProviderLimit", "REPETITIONS", "baseline_planner", "evaluate",
+           "expected_plan", "llm_planner_factory", "main", "model_call_bound", "plan_runs", "prompt_label",
+           "run_one", "run_study", "start_state"]
