@@ -36,3 +36,6 @@ desktop.ini
 
 # Run logs of the Gate A demo (scripts/demo.py)
 demo_logs/
+
+# Run logs of the Study 2 runner (scripts/run_study.py)
+study_logs/

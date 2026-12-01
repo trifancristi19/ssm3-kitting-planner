@@ -6,7 +6,7 @@ The system plans order-based kitting with kit correction in a simulated tabletop
 
 ## Status
 
-Study 1, the model tests (353 runs), is finished. Its task set and checker are in `study1/` and are the first tested code in this repository. Study 2, the main experiment, is next. The simulated cell with two levels per tray slot, the four plan functions, the order check before planning (AMBIGUOUS, DD25), the checker (every code of Table 9, and since DD25 and DD26 also the target tray: RULE_OVERRIDE, TARGET_CHANGED and TARGET_MISMATCH), the layout comparison of the baseline and the run limits of the orchestrator now work, following Design Document 0.5 (DD23 to DD26). The demo, the chat mode and the replay pages use the six bricks of DD24. The prompt builder, the response parser, the orchestrator loop for both variants, the run logger and the scripted operator also work, tested with a fake planner, so no test calls a language model. The model client (`call_model`, Groq through its OpenAI-compatible endpoint) works and is tested only with fake HTTP answers. The evaluator (`compute_measures`) computes the six measures from run logs and a task set, tested with hand-built logs and the demo runs. Its measures follow Table 8 of Chapter 6 of the project plan; where Table 8 leaves a choice open (the refuse rule, a block, a safe stop, the baseline variant) the evaluator says "proposal". The recipe table is still a documented stub. At Gate A (18 November 2026) Mrs Johnson said the Design Document looks good overall, and a formal approval is still to come. Since version 0.5 only OD9 (the Doosan robot) is open.
+Study 1, the model tests (353 runs), is finished. Its task set and checker are in `study1/` and are the first tested code in this repository. Study 2, the main experiment, is next. The simulated cell with two levels per tray slot, the four plan functions, the order check before planning (AMBIGUOUS, DD25), the checker (every code of Table 9, and since DD25 and DD26 also the target tray: RULE_OVERRIDE, TARGET_CHANGED and TARGET_MISMATCH), the layout comparison of the baseline and the run limits of the orchestrator now work, following Design Document 0.5 (DD23 to DD26). The demo, the chat mode and the replay pages use the six bricks of DD24. The prompt builder, the response parser, the orchestrator loop for both variants, the run logger and the scripted operator also work, tested with a fake planner, so no test calls a language model. The model client (`call_model`, Groq through its OpenAI-compatible endpoint) works and is tested only with fake HTTP answers. The evaluator (`compute_measures`) computes the six measures from run logs and a task set, tested with hand-built logs and the demo runs. Its measures follow Table 8 of Chapter 6 of the project plan. Where Table 8 leaves a choice open (the refuse rule, a block, a safe stop, the baseline variant) the evaluator says "proposal". The recipe table of DD24 works (`baseline.plan_from_recipe`, `config/recipe_table.json`), and the Study 2 runner (`scripts/run_study.py`) runs every task with every approach. At Gate A (18 November 2026) Mrs Johnson said the Design Document looks good overall, and a formal approval is still to come. Since version 0.5 only OD9 (the Doosan robot) is open.
 ## Layout
 
 ```
@@ -28,12 +28,13 @@ src/ssm3/                        the system, one module per component (Design Do
   capability.py                  capability file loader (Chapter 6)
   logger.py                      run logger (Chapter 10)
   evaluator.py                   the six measures (Chapter 10)
+  study.py                       Study 2 runner: every task with the baseline, open loop and closed loop (Chapters 8 to 11)
   demo.py                        terminal demo for Gate A (Chapter 13)
   viewer.py, viewer_page.html    replay page of a run log, in 2D or 3D
   cell3d.js                      3D view of the cell and the pose of the arm, used by the replay and chat pages
   vendor/three.min.js            three.js 0.147.0 (MIT licence, vendor/three.LICENSE), for the 3D view
   chat.py, chat_server.py        chat mode: typed orders on a local web page (chat_page.html)
-scripts/                         demo.py, view.py, chat.py and evaluate.py, which run from a fresh clone
+scripts/                         demo.py, view.py, chat.py, evaluate.py and run_study.py, which run from a fresh clone
 study1/tasks.py                  Study 1 task set and checker, unchanged apart from the Excel logging
 tests/                           pytest tests
 ```
@@ -92,6 +93,14 @@ Every run also gets a replay page next to its log, with the same name and `.html
 ```
 
 Without a file it opens the newest log in `demo_logs/`.
+
+### Study 2 runner
+
+```
+.venv\Scripts\python scripts\run_study.py --no-llm --reps 1
+```
+
+runs every task of the task set (`config/example_tasks.json` by default, `--tasks config\task_set_kits.json` for the kit tasks) with the baseline, the open loop and the closed loop, each run from the task's own start state, and prints the evaluator tables at the end. The language model only gets the order text and the protected slots, the baseline the structured order. `--conditions default names` adds the names-only prompt of DD22 (closed loop only), and `--cases clean pick-failure` adds runs where the first pick fails, for the recovery measure. The logs and `manifest.json` go to a new folder in `study_logs/`, which git ignores. Before any model call it prints how many runs and at most how many model calls the study needs, and the language model runs only start with `--yes`, because they use the free-tier limit. Without a key only the baseline runs.
 
 ### Evaluator table
 
