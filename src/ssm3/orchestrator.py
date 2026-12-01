@@ -73,6 +73,7 @@ __all__ = ["FAULTS", "PROVIDER_REPEATS", "REJECTS_BEFORE_ASKING", "STOP_CODES", 
            "run_order", "run_with_provider_repeats", "step_budget"]
 
 # The baseline (Chapter 11) plans without a language model and runs its one checked plan like the open loop.
+# The baseline variant is a proposal, for the team to confirm.
 VARIANTS = ("open loop", "closed loop", "baseline")
 
 # Why a run stopped safely, in the code of its run_end record (OD3, DD13, DD14, DD16, DD21).

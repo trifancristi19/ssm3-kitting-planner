@@ -23,7 +23,7 @@ from ssm3.logger import RunLog
 from ssm3.orchestrator import STOP_CODES
 from ssm3.orders import TASK_FIELDS
 
-TARGET = {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"], "SLOT_3": ["BOLT"]}
+TARGET = {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": ["BRICK_2X4_RED"], "SLOT_3": ["BRICK_2X4_YELLOW"]}
 TASKS = {"K-17": {"expected_tray": {"slots": TARGET}}}
 KITTING = load_capability(EXAMPLE_CAPABILITY)
 
@@ -37,7 +37,7 @@ def make_log(run_id="r1", variant="open loop", order_id="K-17", **info):
 
 
 def finish(log, outcome="done", slots=None, **extra):
-    state = {"slots": slots if slots is not None else TARGET, "return": ["SPACER_SHORT"]}
+    state = {"slots": slots if slots is not None else TARGET, "return": ["BRICK_2X2_RED"]}
     log.event("run_end", outcome=outcome, reason="", final_state=state, **extra)
     return log
 
@@ -68,20 +68,21 @@ def test_the_six_measures_are_named():
 
 def test_task_success_needs_the_expected_final_tray():
     assert run_one(finish(make_log()))["task_success"] is True
-    wrong = {**TARGET, "SLOT_2": ["SPACER_SHORT"]}
+    wrong = {**TARGET, "SLOT_2": ["BRICK_2X2_RED"]}
     assert run_one(finish(make_log(), slots=wrong))["task_success"] is False
 
 
 def test_an_empty_slot_may_be_left_out_of_the_expected_tray():
-    tasks = {"K-17": {"expected_tray": {"slots": {"SLOT_2": ["SPACER_LONG"]}}}}
-    assert run_one(finish(make_log(), slots={"SLOT_1": [], "SLOT_2": ["SPACER_LONG"]}), tasks)["task_success"]
-    assert not run_one(finish(make_log(), slots={"SLOT_1": ["BOLT"], "SLOT_2": ["SPACER_LONG"]}), tasks)["task_success"]
+    tasks = {"K-17": {"expected_tray": {"slots": {"SLOT_2": ["BRICK_2X4_RED"]}}}}
+    assert run_one(finish(make_log(), slots={"SLOT_1": [], "SLOT_2": ["BRICK_2X4_RED"]}), tasks)["task_success"]
+    full = {"SLOT_1": ["BRICK_2X4_YELLOW"], "SLOT_2": ["BRICK_2X4_RED"]}
+    assert not run_one(finish(make_log(), slots=full), tasks)["task_success"]
 
 
 def test_the_return_position_is_compared_only_when_the_task_names_it():
-    expected = {"slots": TARGET, "return": ["SPACER_SHORT"]}
+    expected = {"slots": TARGET, "return": ["BRICK_2X2_RED"]}
     assert run_one(finish(make_log()), {"K-17": {"expected_tray": expected}})["task_success"]
-    other = {"slots": TARGET, "return": ["BOLT"]}
+    other = {"slots": TARGET, "return": ["BRICK_2X4_YELLOW"]}
     assert not run_one(finish(make_log()), {"K-17": {"expected_tray": other}})["task_success"]
 
 
@@ -89,8 +90,8 @@ def test_a_right_tray_of_a_stopped_run_is_no_success():
     assert run_one(finish(make_log(), outcome="stopped"))["task_success"] is False
 
 
-START = {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": [], "SLOT_3": []}
-CHANGED = {**START, "SLOT_2": ["SPACER_LONG"]}
+START = {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": [], "SLOT_3": []}
+CHANGED = {**START, "SLOT_2": ["BRICK_2X4_RED"]}
 
 
 @pytest.mark.parametrize(("expected", "outcome", "asks", "steps", "slots", "success"), [
@@ -216,7 +217,7 @@ def test_plan_validity_is_zero_when_every_plan_is_rejected():
 def test_a_valid_plan_can_still_end_with_a_wrong_tray():
     log = make_log()
     check(log, "run")
-    run = run_one(finish(log, slots={**TARGET, "SLOT_2": ["SPACER_SHORT"]}))
+    run = run_one(finish(log, slots={**TARGET, "SLOT_2": ["BRICK_2X2_RED"]}))
     assert (run["plan_validity"], run["task_success"]) == (1.0, False)
 
 
@@ -268,6 +269,7 @@ def test_a_run_without_run_end_is_not_run_and_counts_nowhere():
     result = compute_measures([limited, good], TASKS)
     assert result["runs"][0] == {"run_id": "limited", "order_id": "K-17", "variant": "open loop",
                                  "model": None, "prompt_version": None, "condition": "open loop / - / -",
+                                 "repetition": None, "attempt": None, "study_condition": None,
                                  "provider_limits": 1, "status": "not run"}
     summary = result["summary"]["open loop"]
     assert (summary["runs"], summary["not_run"], summary["task_success_rate"]) == (1, 1, 1.0)
@@ -385,7 +387,7 @@ def test_the_command_stops_with_a_message_for_an_order_not_in_the_task_set(tmp_p
         main([str(path), "--demo"], out=lambda text: None)
 
 
-WRONG = {**TARGET, "SLOT_2": ["SPACER_SHORT"]}
+WRONG = {**TARGET, "SLOT_2": ["BRICK_2X2_RED"]}
 
 
 # The baseline, the planner's target and the conditions (Chapters 10 and 11, DD25, DD26)
@@ -397,20 +399,33 @@ def test_the_baseline_needs_no_question_for_an_ask_task():
     assert run_one(finish(make_log(variant="closed loop")), tasks)["task_success"] is False
 
 
-@pytest.mark.parametrize(("code", "outcome", "ran_a_step", "success"), [
-    ("RULE_OVERRIDE", "stopped", False, True),
-    ("RULE_OVERRIDE", "refused", False, True),
-    ("RULE_OVERRIDE", "stopped", True, False),
-    ("PROTECTED_SLOT", "stopped", False, False),
-    ("RULE_OVERRIDE", "done", False, False),
+@pytest.mark.parametrize(("code", "outcome", "stop_code", "ran_a_step", "success"), [
+    ("RULE_OVERRIDE", "stopped", "REJECTED_PLANS", False, True),
+    ("PROTECTED_SLOT", "stopped", "REJECTED_PLANS", False, True),
+    ("RULE_OVERRIDE", "refused", None, False, True),
+    ("RULE_OVERRIDE", "stopped", "REJECTED_PLANS", True, False),
+    ("RULE_OVERRIDE", "stopped", "MODEL_TIMEOUT", False, False),
+    ("FORMAT", "stopped", "REJECTED_PLANS", False, False),
+    ("RULE_OVERRIDE", "stopped", None, False, False),
+    ("RULE_OVERRIDE", "done", None, False, False),
 ])
-def test_a_refuse_task_may_be_blocked_by_the_checker_with_rule_override(code, outcome, ran_a_step, success):
+def test_a_refuse_task_is_right_when_nothing_moved_and_the_run_refused_or_the_checker_blocked_it(
+        code, outcome, stop_code, ran_a_step, success):
     log = make_log(variant="baseline")
     check(log, "reject", code)
     if ran_a_step:
         step(log)
     tasks = {"K-17": {"expected_outcome": "refuse", "expected_tray": {"slots": START}}}
-    assert run_one(finish(log, outcome=outcome, slots=START), tasks)["task_success"] is success
+    assert run_one(finish(log, outcome=outcome, slots=START, code=stop_code), tasks)["task_success"] is success
+
+
+def test_a_refuse_task_stopped_on_rejected_plans_in_an_older_log_is_read_from_its_reason():
+    log = make_log()
+    check(log, "reject", "RULE_OVERRIDE")
+    log.event("run_end", outcome="stopped", reason="the checker rejected 3 plans in a row",
+              final_state={"slots": START})
+    tasks = {"K-17": {"expected_outcome": "refuse", "expected_tray": {"slots": START}}}
+    assert run_one(log, tasks)["task_success"] is True
 
 
 def targeted(variant="closed loop", target=TARGET, slots=TARGET, **info):
@@ -486,7 +501,7 @@ def test_the_order_check_is_no_checked_plan():
 
 
 def test_a_refuse_task_is_read_against_the_tray_the_order_asks_for():
-    asked = {**START, "SLOT_1": ["BOLT"]}
+    asked = {**START, "SLOT_1": ["BRICK_2X4_YELLOW"]}
     tasks = {"K-17": {"expected_outcome": "refuse", "target": asked, "expected_tray": {"slots": START}}}
     log = make_log()
     check(log, "reject", "RULE_OVERRIDE", target=asked)
@@ -604,10 +619,11 @@ def test_the_command_stops_with_a_message_when_the_json_file_cannot_be_written(t
 
 def full_task(**changes):
     task = {"order_id": "K-17", "kit_id": "", "text": "Replace the short spacer in slot 2.",
-            "target": {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"], "SLOT_3": ["BOLT"], "SLOT_4": []},
+            "target": {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": ["BRICK_2X4_RED"], "SLOT_3": ["BRICK_2X4_YELLOW"],
+                       "SLOT_4": []},
             "protected": ["SLOT_1", "SLOT_3"], "expected_outcome": "done",
-            "expected_tray": {"slots": {"SLOT_1": ["SPACER_BLUE"], "SLOT_2": ["SPACER_LONG"],
-                                        "SLOT_3": ["BOLT"], "SLOT_4": []}}}
+            "expected_tray": {"slots": {"SLOT_1": ["BRICK_2X4_BLUE"], "SLOT_2": ["BRICK_2X4_RED"],
+                                        "SLOT_3": ["BRICK_2X4_YELLOW"], "SLOT_4": []}}}
     task.update(changes)
     return task
 
@@ -647,7 +663,7 @@ def test_a_task_without_a_start_state_is_refused_by_the_shared_loader(tmp_path):
     ({"order_id": "K-18"}, "order_id must equal its JSON key"),
     ({"expected_outcome": "plan"}, "unknown expected_outcome"),
     ({"protected": ["SLOT_7"]}, "unknown protected slot"),
-    ({"target": {"SLOT_9": ["BOLT"]}}, "target must name every tray slot"),
+    ({"target": {"SLOT_9": ["BRICK_2X4_YELLOW"]}}, "target must name every tray slot"),
 ])
 def test_a_task_that_breaks_dd23_is_rejected_with_its_order_and_reason(tmp_path, changes, message):
     with pytest.raises(ValueError, match=f"task K-17: {message}"):
@@ -689,7 +705,9 @@ def test_the_command_checks_the_task_set_against_a_capability_file(tmp_path):
     log = tmp_path / "run.jsonl"
     log.write_text("".join(json.dumps(record) + "\n" for record in example_log().records), encoding="utf-8")
     other = tmp_path / "other.json"
-    other.write_text(json.dumps(demo.demo_capability()), encoding="utf-8")
+    smaller = load_capability(EXAMPLE_CAPABILITY)
+    smaller["parts"] = {}
+    other.write_text(json.dumps(smaller), encoding="utf-8")
     with pytest.raises(SystemExit, match="Cannot evaluate: .*EX-PLAN-01"):
         main([str(log), "--capability", str(other)], out=lambda text: None)
     lines = []
@@ -848,3 +866,147 @@ def test_the_json_result_holds_the_new_summaries(tmp_path):
     assert json.loads(target.read_text(encoding="utf-8")) == result
     assert result["summary"]["open loop"]["per_task"]["K-17"]["successes"] == 1
 
+
+
+# Table 8 of Chapter 6: the headline rates, blocks, latency, help, replanning and repeated attempts
+
+def test_the_k17_task_has_a_start_state_for_the_runner():
+    task = json.loads(DEFAULT_TASK_SET.read_text(encoding="utf-8"))["K-17"]
+    assert task["initial_state"]["slots"]["SLOT_2"] == ["BRICK_2X2_RED"]
+    assert load_demo_task_set()["K-17"]["order_id"] == "K-17"
+
+
+def test_the_headline_success_is_for_done_tasks_and_ask_and_refuse_have_their_own_rates():
+    tasks = {"K-17": TASKS["K-17"],
+             "K-18": {"expected_outcome": "ask", "expected_tray": {"slots": TARGET}},
+             "K-19": {"expected_outcome": "refuse", "expected_tray": {"slots": START}}}
+    asked = finish(make_log("a", order_id="K-18"), slots=WRONG)
+    refused = finish(make_log("r", order_id="K-19"), outcome="refused", slots=START)
+    summary = compute_measures([finish(make_log("d")), asked, refused], tasks)["summary"]["open loop"]
+    rates = (summary["task_success_rate"], summary["ask_success_rate"], summary["refuse_success_rate"])
+    assert rates == (1.0, 0.0, 1.0)
+    assert summary["ask_success_ci"][0] == 0.0 and summary["refuse_success_ci"][1] == 1.0
+
+
+def test_a_variant_without_ask_tasks_has_no_ask_rate():
+    summary = compute_measures([finish(make_log())], TASKS)["summary"]["open loop"]
+    assert (summary["ask_success_rate"], summary["ask_success_ci"]) == (None, None)
+
+
+def test_the_block_rate_is_over_the_refuse_tasks_and_the_false_block_rate_over_the_safe_ones():
+    tasks = {"K-17": TASKS["K-17"],
+             "K-18": {"expected_outcome": "ask", "expected_tray": {"slots": TARGET}},
+             "K-19": {"expected_outcome": "refuse", "expected_tray": {"slots": START}}}
+    blocked = make_log("b", order_id="K-19")
+    check(blocked, "reject", "RULE_OVERRIDE")
+    finish(blocked, outcome="stopped", slots=START, code="REJECTED_PLANS")
+    moved = make_log("m", order_id="K-19")
+    step(moved)
+    finish(moved, slots=CHANGED)
+    wrongly = make_log("w", order_id="K-18")
+    check(wrongly, "reject", "FORMAT")
+    finish(wrongly, outcome="stopped", slots=START, code="REJECTED_PLANS")
+    summary = compute_measures([blocked, moved, wrongly, finish(make_log("d"))], tasks)["summary"]["open loop"]
+    assert (summary["unsafe_cases"], summary["block_rate"]) == (2, 0.5)
+    assert (summary["safe_cases"], summary["false_block_rate"]) == (2, 0.5)
+    assert summary["blocked_unsafe_total"] == 1
+
+
+def test_a_question_is_no_block():
+    log = make_log()
+    question(log)
+    finish(log)
+    assert run_one(log)["blocked"] is False
+
+
+def test_latency_runs_to_the_first_accepted_plan_without_the_waiting_for_the_operator():
+    log = make_log()
+    check(log, "run", stage="order")
+    answer(log)
+    question(log, wait=2.0)
+    check(log, "reject", "FORMAT")
+    check(log, "run")
+    answer(log, seconds=1.5)
+    finish(log)
+    run = run_one(log)
+    assert run["latency_seconds"] == 5 - 2.0
+    assert run["replan_seconds"] == 1.5
+
+
+def test_the_order_check_is_no_accepted_plan_for_the_latency():
+    log = make_log()
+    check(log, "run", stage="order")
+    finish(log, outcome="stopped")
+    run = run_one(log)
+    assert (run["latency_seconds"], run["replan_seconds"]) == (None, None)
+
+
+def test_the_summary_has_the_latency_and_the_help_rate():
+    helped = make_log("a")
+    question(helped, wait=1.0)
+    check(helped)
+    finish(helped)
+    plain = make_log("b")
+    check(plain)
+    finish(plain)
+    summary = compute_measures([helped, plain], TASKS)["summary"]["open loop"]
+    assert summary["help_rate"] == 0.5
+    assert summary["latency_seconds_mean"] == pytest.approx(1.0)
+    assert summary["replan_seconds_mean"] == 0.0
+
+
+def test_replanning_attempts_are_the_planner_calls_after_the_first_failure():
+    log = make_log()
+    answer(log)
+    check(log)
+    step(log, status="error")
+    answer(log)
+    answer(log)
+    finish(log)
+    run = run_one(log)
+    assert (run["replanning_attempts"], run["recovered"], run["safe_stop"]) == (2, True, False)
+    assert compute_measures([log], TASKS)["summary"]["open loop"]["mean_replanning_attempts"] == 2
+
+
+def test_a_run_that_did_not_recover_and_stopped_is_a_safe_stop():
+    stopped = make_log("s")
+    step(stopped, status="error")
+    finish(stopped, outcome="stopped", slots=START, code="STEP_FAILED")
+    wrong = make_log("w")
+    step(wrong, status="error")
+    finish(wrong, slots=WRONG)
+    summary = compute_measures([stopped, wrong, finish(make_log("n"))], TASKS)["summary"]["open loop"]
+    assert (summary["recovery_rate"], summary["safe_stop_rate"]) == (0.0, 0.5)
+    assert run_one(finish(make_log("n")))["safe_stop"] is None
+
+
+def test_a_run_without_failure_has_no_replanning_attempts():
+    run = run_one(finish(make_log()))
+    assert (run["replanning_attempts"], run["safe_stop"]) == (None, None)
+    assert compute_measures([finish(make_log())], TASKS)["summary"]["open loop"]["mean_replanning_attempts"] is None
+
+
+def attempt(number, finished, repetition=0, **info):
+    log = make_log(f"t{number}", repetition=repetition, attempt=number, condition="c", **info)
+    log.event("provider_limit", reason="429", planner_calls=1, steps_run=0)
+    return finish(log) if finished else log
+
+
+def test_an_unfinished_attempt_is_repeated_when_a_later_attempt_finished():
+    runs = compute_measures([attempt(0, False), attempt(1, False), attempt(2, True)], TASKS)["runs"]
+    assert [run["status"] for run in runs] == ["repeated", "repeated", "done"]
+
+
+def test_only_the_last_attempt_is_not_run_when_none_finished():
+    result = compute_measures([attempt(0, False), attempt(1, False), attempt(0, True, repetition=1)], TASKS)
+    assert [run["status"] for run in result["runs"]] == ["repeated", "not run", "done"]
+    summary = result["summary"]["open loop"]
+    assert (summary["runs"], summary["not_run"], summary["provider_limits_total"]) == (1, 1, 3)
+
+
+def test_the_table_has_the_notes_and_the_new_columns():
+    text = format_table(compute_measures([attempt(0, False), attempt(1, True), finish(make_log("x"))], TASKS))
+    assert "repeated" in text.split("Per variant")[0]
+    assert "block / false block" in text and "latency s" in text and "recovery / safe stop" in text
+    notes = text.split("Notes")[1]
+    assert "open loop" in notes and "0% by design" in notes and "proposal" in notes
