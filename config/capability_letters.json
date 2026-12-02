@@ -16,6 +16,10 @@
     "LETTER_G": null
   },
   "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0, "max_steps": 40},
+  "notes": [
+    "The tiles start on the tray, TRAY_1 to TRAY_7, in any order.",
+    "The kit is KIT_1 to KIT_7 and reads from left to right, so a word starts on KIT_1."
+  ],
   "vocabulary": {
     "nouns": ["letter", "tile", "piece"],
     "parts": {

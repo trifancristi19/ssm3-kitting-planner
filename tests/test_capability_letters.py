@@ -61,8 +61,11 @@ def spell(state, word):
 
 # The file
 
-def test_the_letter_capability_file_has_the_same_sections_as_the_others(letters):
-    assert set(letters) == {"positions", "parts", "limits", "vocabulary"}
+def test_the_letter_capability_file_has_the_same_sections_as_the_others_and_notes(letters):
+    # notes says in words what the names mean, for the planner prompt (proposal).
+    assert set(letters) == {"positions", "parts", "limits", "vocabulary", "notes"}
+    assert letters["notes"] == ["The tiles start on the tray, TRAY_1 to TRAY_7, in any order.",
+                                "The kit is KIT_1 to KIT_7 and reads from left to right, so a word starts on KIT_1."]
 
 
 def test_tray_and_kit_positions_are_slots_with_one_level(letters):
