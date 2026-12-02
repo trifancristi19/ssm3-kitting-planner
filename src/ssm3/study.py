@@ -54,7 +54,9 @@ runner a fake planner.
     .venv\\Scripts\\python scripts\\run_study.py --no-llm --reps 1
     .venv\\Scripts\\python scripts\\run_study.py --tasks config\\task_set_kits.json --no-llm --reps 1
     .venv\\Scripts\\python scripts\\run_study.py --reps 5 --cases clean pick-failure --yes
-    .venv\\Scripts\\python scripts\\evaluate.py study_logs\\<folder>\\clean-default\\*.jsonl
+    .venv\\Scripts\\python scripts\\evaluate.py (Get-ChildItem study_logs\\<folder>\\clean-default\\*.jsonl).FullName
+
+The last line is for PowerShell, which does not expand *.jsonl itself, and neither does cmd.
 """
 
 import argparse
@@ -355,8 +357,8 @@ def main(argv=None, out=print, sleep=time.sleep):
                         help="which approaches to run. Without a key the open and closed loop are left out "
                              "and only the baseline runs, also when it was not asked for")
     parser.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS), default=["default"],
-                        help="pilot conditions of DD22. names runs with the closed loop only, and the "
-                             "baseline still runs once, whatever the conditions")
+                        help="pilot conditions of DD22. names runs with the closed loop only. The baseline, when "
+                             "it is among the approaches, runs once per case and repetition, whatever the conditions")
     parser.add_argument("--cases", nargs="+", choices=tuple(CASES), default=["clean"],
                         help="clean, and pick-failure for the recovery measure")
     parser.add_argument("--reps", type=int, default=REPETITIONS, help=f"repetitions per run ({REPETITIONS})")

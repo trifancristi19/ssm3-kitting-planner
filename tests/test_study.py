@@ -268,6 +268,27 @@ def test_the_provider_wait_comes_before_the_next_call_and_only_when_it_makes_sen
     assert sleeps == [2, 2]
 
 
+def test_a_negative_provider_wait_is_never_waited_also_without_a_delay(monkeypatch):
+    # Review of #21: -0.5 plus the extra second would be a wait of half a second. With delay 0 only the guard
+    # keeps it away from sleep (a wait below -1 already ends below 0).
+    answers = iter([planner_module.ProviderLimit("429", retry_after=wait) for wait in (-0.5, None)])
+
+    def limited(prompt, settings=None):
+        raise next(answers)
+
+    monkeypatch.setattr(planner_module, "call_model", limited)
+    sleeps = []
+    plan = study.llm_planner_factory({"model": "m"}, delay=0, sleep=sleeps.append)({"order_id": "T"}, "open loop",
+                                                                                  "default")
+    state = {"bins": {}, "slots": {}, "return": [], "gripper": None, "arm": "HOME"}
+    capability = {"positions": {"home": "HOME", "bins": [], "slots": [], "return": "RETURN"}, "parts": {},
+                  "limits": {"levels_per_slot": 2, "parts_in_gripper": 1, "return_capacity": 8, "max_steps": 40}}
+    for _ in range(2):
+        with pytest.raises(planner_module.ProviderLimit):
+            plan("order", state, capability, [])
+    assert sleeps == []
+
+
 def test_without_a_key_the_model_runs_are_skipped_and_the_baseline_still_runs(tasks, capability, tmp_path):
     def no_key(task, text, state, history):
         raise planner_module.ModelAccessError("GROQ_API_KEY is not set")
@@ -285,6 +306,31 @@ def test_without_a_key_the_model_runs_are_skipped_and_the_baseline_still_runs(ta
     logs = sorted(path.name for path in tmp_path.rglob("*.jsonl"))
     assert logs == sorted(Path(path).name for entry in manifest for path in entry["logs"])
     assert logs and all("-baseline-" in name for name in logs)
+
+
+def test_a_not_run_failure_case_stays_not_run_next_to_a_finished_clean_run(tasks, capability, tmp_path):
+    # Review of #21: the clean run and the pick-failure run share task, approach and repetition. Scored per case,
+    # the pick-failure run stays "not run" and is not turned into "repeated" by the finished clean run.
+    model, made = FakeModel(tasks, capability), []
+
+    def make(order, approach, condition):
+        made.append(order["order_id"])
+        if len(made) == 1:
+            return model.make(order, approach, condition)
+
+        def limited(*args):
+            raise planner_module.ProviderLimit("429")
+
+        return limited
+
+    manifest = study.run_study({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, log_dir=tmp_path, make_planner=make,
+                               approaches=("closed loop",), cases=("clean", "pick-failure"), reps=1,
+                               out=lambda line: None)
+    assert [(entry["case"], entry["status"]) for entry in manifest] == [("clean", "done"), ("pick-failure", "not run")]
+    results = study.evaluate(manifest, tasks)
+    assert {run["status"] for run in results["clean"]["runs"]} == {"done"}
+    statuses = [run["status"] for run in results["pick-failure"]["runs"]]
+    assert statuses[-1] == "not run" and set(statuses) <= {"repeated", "not run"}
 
 
 def test_a_key_refused_after_a_provider_limit_deletes_every_attempt_of_that_run(tasks, capability, tmp_path):
@@ -307,6 +353,13 @@ def test_a_folder_with_logs_of_the_same_runs_is_refused(tasks, capability, tmp_p
     with pytest.raises(ValueError, match="already holds logs"):
         run(one, capability, tmp_path, None, reps=1)
     assert sorted(path.name for path in tmp_path.iterdir()) == before
+
+
+def test_a_folder_with_logs_in_the_old_flat_layout_is_refused_too(tasks, capability, tmp_path):
+    # Before the subfolders the logs lay in the folder itself. The check still finds them.
+    (tmp_path / "EX-PLAN-01-baseline-default-clean-r1.jsonl").write_text("{}" + chr(10), encoding="utf-8")
+    with pytest.raises(ValueError, match="already holds logs"):
+        run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, None, reps=1)
 
 
 def test_the_manifest_is_written_after_every_run(tasks, capability, tmp_path):
