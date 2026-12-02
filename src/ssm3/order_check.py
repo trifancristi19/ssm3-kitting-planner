@@ -41,9 +41,11 @@ cell keeps the rules above unchanged.
 - "All", "every" and "each" ask for every matching part, so several matching parts
   are fine, as with "any" and "either" (an extension of DD25). These words may
   stand before "the" or "of the", as in "all of the tiles".
-- A plain plural, a plural noun without a letter, means all the tiles, as in "sort
-  the letters alphabetically into the kit" or "put the tiles back" (an extension of
-  DD25, to agree in the group). In the brick cell a plural still asks (DD25).
+- A plain plural, a plural noun without a letter, right after "the", "these" or
+  "all", means all the tiles, as in "sort the letters alphabetically into the kit"
+  or "put the tiles back" (an extension of DD25, to agree in the group). After a
+  number or another word, as in "two tiles" or "the other letters", it still asks.
+  In the brick cell a plural still asks (DD25).
 - Tiles with the same words, such as LETTER_O_1 and LETTER_O_2 for a repeated
   letter, are the same to the operator, so a mention that fits only such tiles is
   clear, and an answer that fits only such tiles takes the first.
@@ -64,6 +66,9 @@ ANY_WORDS = {"any", "either"}
 ALL_WORDS = {"all", "every", "each"}
 # Words that may stand between those words and the mention, as in "all of the tiles" (proposal).
 LINK_WORDS = {"the", "of"}
+# The words after which a plain plural means all the tiles, as in "the tiles" (proposal, for the letter cell).
+# After a number or a word such as "other", as in "two tiles", a plural still asks.
+ALL_PLURAL_WORDS = {"the", "these", "all"}
 
 # When a slot named after a mention says where the part is now, not where it goes (proposal).
 LOCATION_WORDS = {"in", "on", "at"}
@@ -199,11 +204,13 @@ def mentions(text, capability):
         several = before in ANY_WORDS
         if letters:
             # In the letter cell "all", "every" and "each" do too, also before "the" or "of the", and so does a
-            # plain plural, which means all the tiles (proposal, an extension of DD25).
+            # plain plural right after "the", "these" or "all", which means all the tiles (proposal, an extension
+            # of DD25).
             lead = back
             while lead >= 0 and tokens[lead] in LINK_WORDS and back - lead < 2:
                 lead -= 1
-            several = (lead >= 0 and tokens[lead] in ANY_WORDS | ALL_WORDS) or (plural and not said and not after)
+            plain_plural = plural and not said and not after and before in ALL_PLURAL_WORDS
+            several = (lead >= 0 and tokens[lead] in ANY_WORDS | ALL_WORDS) or plain_plural
         unknown = before if before and before not in FILLER_WORDS and not before.isdigit() else None
         if letters and len(said) + len(after) > 1:
             # Several letters name one tile each, as in "the R, I and N tiles" (proposal).

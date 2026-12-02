@@ -124,6 +124,7 @@ def test_the_brick_prompt_keeps_its_words():
     "Put the R, I and N tiles in the kit.",
     "Put all letters back in the tray.",
     "Put the tiles in the kit.",
+    "Put these tiles in the kit.",
 ])
 def test_clear_letter_orders_pass(letters, text):
     assert find_ambiguity(text, tray(letters), letters) is None
@@ -141,6 +142,10 @@ def test_back_after_a_slot_names_where_the_tile_is_now(letters):
     ("Put the letter A in KIT_1.", 'No part in the cell fits "letter a"'),
     ("Put the X tile in KIT_1.", 'The word "x" in "x tile" is not in the vocabulary'),
     ("Move the tile from KIT_5 to KIT_1.", '"tile" fits'),  # KIT_5 is empty, so the slot settles nothing
+    # A plural after a number or a word such as "other" means some of the tiles, not all (review of #20).
+    ("Put two tiles in the kit.", '"tiles" fits'),
+    ("Put the other letters in the kit.", '"letters" fits'),
+    ("Put the remaining letters in the kit.", '"remaining"'),
 ])
 def test_unclear_letter_orders_ask(letters, text, reason):
     number, question = find_ambiguity(text, tray(letters), letters)
@@ -211,6 +216,13 @@ def test_a_slot_followed_by_back_alone_stays_the_destination(bricks):
     text = "Put the small brick in slot 2 back."
     assert find_ambiguity(text, state, capability)[0] == 0
     assert answer_selection(text, state, capability, 0, "the red one") == ("BRICK_2X2_RED", None, "SLOT_2")
+
+
+def test_a_slot_followed_by_back_in_names_the_brick_there(bricks):
+    # This verdict differs from develop on purpose (review of #20): develop asked, because it read slot 1 as the
+    # destination. "back in" makes slot 1 the place where the brick is now, and only one brick is there.
+    capability, state = bricks
+    assert find_ambiguity("Put the brick in slot 1 back in its bin.", state, capability) is None
 
 
 # The cell
