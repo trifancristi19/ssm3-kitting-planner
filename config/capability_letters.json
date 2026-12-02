@@ -1,0 +1,31 @@
+{
+  "positions": {
+    "home": "HOME",
+    "bins": [],
+    "slots": ["TRAY_1", "TRAY_2", "TRAY_3", "TRAY_4", "TRAY_5", "TRAY_6", "TRAY_7",
+              "KIT_1", "KIT_2", "KIT_3", "KIT_4", "KIT_5", "KIT_6", "KIT_7"],
+    "return": "RETURN"
+  },
+  "parts": {
+    "LETTER_S": null,
+    "LETTER_O": null,
+    "LETTER_R": null,
+    "LETTER_T": null,
+    "LETTER_I": null,
+    "LETTER_N": null,
+    "LETTER_G": null
+  },
+  "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0, "max_steps": 40},
+  "vocabulary": {
+    "nouns": ["letter", "tile", "piece"],
+    "parts": {
+      "LETTER_S": ["s"],
+      "LETTER_O": ["o"],
+      "LETTER_R": ["r"],
+      "LETTER_T": ["t"],
+      "LETTER_I": ["i"],
+      "LETTER_N": ["n"],
+      "LETTER_G": ["g"]
+    }
+  }
+}
