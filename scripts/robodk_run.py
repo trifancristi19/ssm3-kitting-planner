@@ -5,6 +5,12 @@ checks the plan on that state with the checker, writes it as a Python program in
 robodk/programs/, shows the program and runs it. The program checks every call again
 before the robot moves. Nothing here calls a language model.
 
+The plan is checked against config/capability_letters.json, the capability file of the
+letter cell (proposal), unless --capability names another file. A station built for
+another word (cd src; python -m ssm3.robodk_cell --build --source path/to/station.rdk
+--word KITS) holds tiles that file does not know, so --from-station then reads the
+capability from the station instead.
+
 A plan file is either a list of steps or a planner answer with "plan" (and optionally
 "target" and "order"), in the form of Chapter 6. A run log gives the steps that ran with
 success, so a run of the simulated cell can be repeated in RoboDK.
@@ -20,7 +26,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
 
 from ssm3.capability import load_capability  # noqa: E402
 from ssm3.robodk_program import (  # noqa: E402
@@ -31,6 +38,8 @@ from ssm3.robodk_program import (  # noqa: E402
     state_from_station,
     write_program,
 )
+
+CAPABILITY = REPO / "config" / "capability_letters.json"
 
 
 def read_plan(args):
@@ -45,12 +54,26 @@ def read_plan(args):
     return data["plan"], data.get("target"), args.order or data.get("order") or Path(args.plan).name
 
 
+def read_capability(path):
+    """The capability file at path. Raises PlanRefused when it is not a capability file of the cell."""
+    capability = load_capability(path)
+    positions = capability.get("positions") if isinstance(capability, dict) else None
+    slots = positions.get("slots") if isinstance(positions, dict) else None
+    if not isinstance(slots, list) or not isinstance(capability.get("parts"), dict) or "limits" not in capability:
+        raise PlanRefused(f"{path} is not a capability file with positions, slots, parts and limits")
+    return capability
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check a plan, write it as a RoboDK program and run it.")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--plan", help="a JSON file with a plan or a planner answer")
     source.add_argument("--log", help="a run log, whose successful steps are repeated")
-    parser.add_argument("--capability", help="the capability file of the letter cell (default: read from the station)")
+    capability = parser.add_mutually_exclusive_group()
+    capability.add_argument("--capability", default=str(CAPABILITY),
+                            help="the capability file of the cell (default: config/capability_letters.json)")
+    capability.add_argument("--from-station", action="store_true",
+                            help="read the capability from the station, for a station built for another word")
     parser.add_argument("--order", help="the order in plain words, for the program header")
     parser.add_argument("--protected", nargs="*", default=[], help="positions the plan may not change")
     parser.add_argument("--dry-run", action="store_true", help="write and show the program, but do not run it")
@@ -60,18 +83,21 @@ def main(argv=None):
 
     try:
         plan, target, order = read_plan(args)
-    except PlanRefused as error:
+        capability = None if args.from_station else read_capability(args.capability)
+    except (PlanRefused, OSError, ValueError) as error:
         sys.exit(f"Not run: {error}")
     try:
         cell = connect()
     except CellError as error:
         sys.exit(f"RoboDK: {error}")
-    capability = load_capability(args.capability) if args.capability else capability_from_station(cell.at, cell.holding)
+    if capability is None:
+        capability = capability_from_station(cell.at, cell.holding)
     try:
         state = state_from_station(cell.at, cell.holding, capability)
         path = write_program(plan, state, capability, order, protected=args.protected, target=target)
     except PlanRefused as error:
-        sys.exit(f"Not run: {error}")
+        hint = "" if args.from_station else " (for a station built for another word, add --from-station)"
+        sys.exit(f"Not run: {error}{hint}")
     print(path.read_text(encoding="utf-8"))
     print("Written to", path, flush=True)
     if args.dry_run:

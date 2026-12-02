@@ -10,6 +10,7 @@ import json
 import sys
 import types
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -415,7 +416,7 @@ def test_run_script_dry_run_writes_and_shows_the_program(tmp_path, monkeypatch, 
     fake_cell_module(FakeCell(AT), monkeypatch)
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps({"order": "Sort the letters", "plan": SORT, "target": SORT_TARGET}), encoding="utf-8")
-    assert load_run_script().main(["--plan", str(plan), "--dry-run"]) == 0
+    assert load_run_script().main(["--plan", str(plan), "--from-station", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "# Order: Sort the letters" in out
     assert "The kit will read: ACT" in out
@@ -437,5 +438,73 @@ def test_run_script_refuses_a_plan_that_does_not_fit_the_station(tmp_path, monke
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps(SORT), encoding="utf-8")
     with pytest.raises(SystemExit, match="Not run: .*PART_MISSING"):
+        load_run_script().main(["--plan", str(plan), "--from-station", "--dry-run"])
+    assert not (tmp_path / "programs").exists()
+
+
+SORTING_STATION = {f"TRAY_{n}": f"LETTER_{letter}" for n, letter in enumerate("SORTING", start=1)} | {
+    f"KIT_{n}": None for n in range(1, 8)}
+RING = [step for number, letter in enumerate("RING", start=1) for step in (
+    {"function": "move_to", "args": {"position": f"TRAY_{'SORTING'.index(letter) + 1}"}},
+    {"function": "pick", "args": {"part": f"LETTER_{letter}", "source": f"TRAY_{'SORTING'.index(letter) + 1}"}},
+    {"function": "move_to", "args": {"position": f"KIT_{number}"}},
+    {"function": "place", "args": {"part": f"LETTER_{letter}", "slot": f"KIT_{number}"}})]
+
+
+def test_run_script_checks_against_the_letter_capability_file_by_default(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    fake_cell_module(FakeCell(SORTING_STATION), monkeypatch)
+    script = load_run_script()
+    assert script.CAPABILITY == robodk_program.SRC.parent / "config" / "capability_letters.json"
+    seen = []
+    real_load = script.load_capability
+    monkeypatch.setattr(script, "load_capability", lambda path: seen.append(Path(path)) or real_load(path))
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(RING), encoding="utf-8")
+    assert script.main(["--plan", str(plan), "--dry-run"]) == 0
+    assert seen == [script.CAPABILITY]
+    assert "The kit will read: RING" in capsys.readouterr().out
+
+
+def test_run_script_refuses_a_station_the_letter_capability_file_does_not_describe(tmp_path, monkeypatch):
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    fake_cell_module(FakeCell(AT), monkeypatch)  # TRAY_1 to TRAY_3 and KIT_1 to KIT_3 with A, C and T
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(SORT), encoding="utf-8")
+    with pytest.raises(SystemExit, match="Not run: the station and the capability file differ.*add --from-station"):
         load_run_script().main(["--plan", str(plan), "--dry-run"])
     assert not (tmp_path / "programs").exists()
+
+
+def test_run_script_uses_the_capability_file_it_is_given(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    fake_cell_module(FakeCell(AT), monkeypatch)
+    capability = tmp_path / "capability.json"
+    capability.write_text(json.dumps(capability_from_station(AT)), encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(SORT), encoding="utf-8")
+    assert load_run_script().main(["--plan", str(plan), "--capability", str(capability), "--dry-run"]) == 0
+    assert "The kit will read: ACT" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", [None, "{not json", "{}", '{"positions": []}', "[]"])
+def test_run_script_refuses_a_bad_capability_file_before_connecting(content, tmp_path, monkeypatch):
+    fake = types.ModuleType("ssm3.robodk_cell")
+    fake.CellError = FakeCellError
+    fake.connect = lambda: pytest.fail("connected to RoboDK before the capability file was read")
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", fake)
+    capability = tmp_path / "capability.json"
+    if content is not None:
+        capability.write_text(content, encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(SORT), encoding="utf-8")
+    with pytest.raises(SystemExit, match="Not run: "):
+        load_run_script().main(["--plan", str(plan), "--capability", str(capability), "--dry-run"])
+
+
+def test_run_script_takes_only_one_capability_source(tmp_path, monkeypatch, capsys):
+    fake_cell_module(FakeCell(AT), monkeypatch)
+    with pytest.raises(SystemExit) as stop:
+        load_run_script().main(["--plan", "plan.json", "--capability", "x.json", "--from-station"])
+    assert stop.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err

@@ -128,11 +128,13 @@ def _position_key(name):
 
 
 def capability_from_station(at, holding=None):
-    """A capability file for the letter cell, read from the station, until config/capability_letters.json exists.
+    """A capability file read from a station that config/capability_letters.json does not describe.
 
-    Proposal of the task sheet of 1 December 2026: the TRAY_ and KIT_ positions are slots
-    with one level, the tiles are parts, there are no supply bins, and the return position
-    takes no parts (return_capacity 0), because the tray itself is where tiles go back to.
+    scripts/robodk_run.py checks plans against config/capability_letters.json, and uses
+    this only with --from-station, for a station built for another word (ssm3.robodk_cell
+    --build). It follows the same proposal of the task sheet of 1 December 2026: the TRAY_
+    and KIT_ positions are slots with one level, the tiles are parts, there are no supply
+    bins, and the return position takes no parts (return_capacity 0), because the tray itself is where tiles go back to.
     Parts map to no bin. The vocabulary is left empty, because this file is only for checking
     a plan, not for the order check of DD25.
 
