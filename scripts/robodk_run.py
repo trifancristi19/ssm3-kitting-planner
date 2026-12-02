@@ -13,7 +13,9 @@ capability from the station instead.
 
 A plan file is either a list of steps or a planner answer with "plan" (and optionally
 "target" and "order"), in the form of Chapter 6. A run log gives the steps that ran with
-success, so a run of the simulated cell can be repeated in RoboDK.
+success, so a run of the simulated cell can be repeated in RoboDK. A log with an injected
+drop_part or move_part failure is refused, because that failure moved a tile outside the
+plan. A refused file needs no RoboDK.
 
 You need RoboDK and the robodk package (pip install -r requirements-robodk.txt). Open RoboDK
 first: when the robodk package has to start RoboDK itself, this script only ends once RoboDK
@@ -23,6 +25,7 @@ installing the package.
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -79,13 +82,15 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="write and show the program, but do not run it")
     args = parser.parse_args(argv)
 
-    from ssm3.robodk_cell import CellError, connect  # imports robodk, so only here
-
     try:
         plan, target, order = read_plan(args)
         capability = None if args.from_station else read_capability(args.capability)
     except (PlanRefused, OSError, ValueError) as error:
         sys.exit(f"Not run: {error}")
+
+    # Imports robodk, so only here and only after the files are read: a refused file needs no RoboDK.
+    from ssm3.robodk_cell import CellError, connect
+
     try:
         cell = connect()
     except CellError as error:
@@ -102,7 +107,11 @@ def main(argv=None):
     print("Written to", path, flush=True)
     if args.dry_run:
         return 0
-    return run_program(path)
+    try:
+        return run_program(path)
+    except subprocess.TimeoutExpired as error:
+        sys.exit(f"Stopped: the program ran longer than {error.timeout:g} seconds and was ended. A tile may still "
+                 "be on the tool. The next run reads it as held, so check the station before running again.")
 
 
 if __name__ == "__main__":

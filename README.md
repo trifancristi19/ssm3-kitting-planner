@@ -162,7 +162,7 @@ python scripts\robodk_run.py --log demo_logs\<run>.jsonl --dry-run
 cd src; python -m ssm3.robodk_cell --shuffle
 ```
 
-A plan file is a list of steps or a planner answer with `plan` (Chapter 6). `--log` repeats the steps that ran in a run of the simulated cell, `--dry-run` only writes and shows the program, and `--shuffle` puts the tiles back in the tray in a random order. The plan is checked against `config/capability_letters.json` (proposal), or the file given with `--capability`. For a station built for another word (`cd src; python -m ssm3.robodk_cell --build --source path\to\station.rdk --word KITS`), `--from-station` reads the capability from the station instead. Not working yet: writing a Doosan robot program through RoboDK's post processor. The tests and CI never import `robodk`.
+A plan file is a list of steps or a planner answer with `plan` (Chapter 6). `--log` repeats the steps that ran in a run of the simulated cell (a run with an injected drop or move failure is refused, because the failure moved a tile outside the plan), `--dry-run` only writes and shows the program, and `--shuffle` puts the tiles back in the tray in a random order. The plan is checked against `config/capability_letters.json` (proposal), or the file given with `--capability`. For a station built for another word (`cd src; python -m ssm3.robodk_cell --build --source path\to\station.rdk --word KITS`), `--from-station` reads the capability from the station instead. Not working yet: writing a Doosan robot program through RoboDK's post processor. The tests and CI never import `robodk`.
 
 ## API keys
 

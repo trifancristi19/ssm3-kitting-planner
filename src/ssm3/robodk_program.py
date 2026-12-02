@@ -96,11 +96,29 @@ def plan_from_log(path):
 
     This works for both variants: the open loop runs one plan, and the closed loop runs
     the first step of each plan (Chapter 9), so the steps that ran are the plan RoboDK
-    should repeat. A failed step is left out, because it did not change the cell.
+    should repeat. A failed step is left out, because it did not change the cell, so a run
+    with an injected pick failure repeats well. A drop_part or move_part failure moved a
+    tile outside the plan, which the steps cannot repeat, so such a log is refused, and so
+    is a log that is not a run log or has no step that ran.
     """
-    return [{"function": record["function"], "args": record["args"]}
-            for record in read_log(path)
+    name = Path(path).name
+    records = read_log(path)
+    for line, record in enumerate(records, start=1):
+        if not isinstance(record, dict) or "event" not in record:
+            raise PlanRefused(f"{name} is not a run log: record {line} has no event")
+        if record["event"] == "step_result" and not {"function", "args", "status"} <= record.keys():
+            raise PlanRefused(f"{name} is not a run log: step record {line} lacks function, args or status")
+        if record["event"] == "feedback" and record.get("kind") == "injected failure" \
+                and record.get("failure") != "pick_failure":
+            raise PlanRefused(f"{name} has an injected {record.get('failure') or 'unnamed'} failure before step "
+                              f"{record.get('step')}, which moved a tile outside the plan, so the run cannot be "
+                              "repeated in RoboDK")
+    plan = [{"function": record["function"], "args": record["args"]}
+            for record in records
             if record["event"] == "step_result" and record["status"] == "success"]
+    if not plan:
+        raise PlanRefused(f"{name} has no step that ran with success, so there is nothing to repeat")
+    return plan
 
 
 # State

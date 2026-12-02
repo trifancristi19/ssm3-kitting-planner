@@ -7,6 +7,7 @@ fake cell module, so CI needs no RoboDK (task sheet of 1 December 2026).
 import ast
 import importlib.util
 import json
+import subprocess
 import sys
 import types
 from datetime import datetime
@@ -396,6 +397,73 @@ def test_plan_from_log_keeps_the_steps_that_ran(tmp_path):
     assert plan_from_log(path) == [SORT[0], SORT[1]]
 
 
+def drop_fault_log(tmp_path, failure):
+    """A run log where a failure was injected after the first pick of LETTER_A, which was then picked again."""
+    pick = {"event": "step_result", "function": "pick", "args": {"part": "LETTER_A", "source": "TRAY_2"},
+            "status": "success"}
+    records = [{"event": "run_start"}, SORT[0] | {"event": "step_result", "status": "success"}, pick,
+               {"event": "feedback", "kind": "injected failure", "step": 3, "failure": failure, "details": {}},
+               SORT[0] | {"event": "step_result", "status": "success"}, pick, {"event": "run_end"}]
+    path = tmp_path / "run.jsonl"
+    path.write_text("\n".join(json.dumps(record) for record in records), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("failure", ["drop_part", "move_part"])
+def test_plan_from_log_refuses_a_run_where_a_failure_moved_a_tile(failure, tmp_path):
+    with pytest.raises(PlanRefused, match=f"run.jsonl has an injected {failure} failure before step 3, .* cannot be "
+                                          "repeated in RoboDK"):
+        plan_from_log(drop_fault_log(tmp_path, failure))
+
+
+def test_plan_from_log_repeats_a_closed_loop_run_with_an_injected_pick_failure(tmp_path):
+    step = {"event": "step_result", "status": "success"}
+    records = [{"event": "run_start"}, SORT[0] | step,
+               {"event": "feedback", "kind": "injected failure", "step": 2, "failure": "pick_failure", "details": {}},
+               SORT[1] | step | {"status": "failed"},
+               {"event": "feedback", "kind": "failure sent to the planner", "step": 2, "status": "failed"},
+               SORT[1] | step, SORT[2] | step, SORT[3] | step, {"event": "run_end"}]
+    path = tmp_path / "run.jsonl"
+    path.write_text("\n".join(json.dumps(record) for record in records), encoding="utf-8")
+    assert plan_from_log(path) == SORT[:4]
+
+
+@pytest.mark.parametrize(("lines", "reason"), [
+    (['["not", "a", "record"]'], "record 1 has no event"),
+    (['{"step": 1}'], "record 1 has no event"),
+    (['{"event": "run_start"}', '{"event": "step_result", "function": "pick"}'], "step record 2 lacks"),
+    ([], "no step that ran with success"),
+    (['{"event": "run_start"}', '{"event": "run_end"}'], "no step that ran with success"),
+])
+def test_plan_from_log_refuses_a_file_that_is_not_a_usable_run_log(lines, reason, tmp_path):
+    path = tmp_path / "run.jsonl"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(PlanRefused, match=reason):
+        plan_from_log(path)
+
+
+def test_run_script_refuses_a_log_with_a_drop_fault_without_robodk(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", None)  # importing it now fails, as without robodk
+    with pytest.raises(SystemExit, match="Not run: run.jsonl has an injected drop_part failure"):
+        load_run_script().main(["--log", str(drop_fault_log(tmp_path, "drop_part")), "--dry-run"])
+
+
+def test_run_script_explains_a_program_that_runs_too_long(tmp_path, monkeypatch):
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    fake_cell_module(FakeCell(SORTING_STATION), monkeypatch)
+    script = load_run_script()
+
+    def too_long(path):
+        raise subprocess.TimeoutExpired(cmd=str(path), timeout=600)
+
+    monkeypatch.setattr(script, "run_program", too_long)
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(RING), encoding="utf-8")
+    with pytest.raises(SystemExit, match="Stopped: the program ran longer than 600 seconds .* A tile may still be "
+                                         "on the tool"):
+        script.main(["--plan", str(plan)])
+
+
 def test_run_program_returns_the_exit_code(tmp_path):
     script = tmp_path / "program.py"
     script.write_text("import sys\nsys.exit(3)\n", encoding="utf-8")
@@ -488,11 +556,8 @@ def test_run_script_uses_the_capability_file_it_is_given(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("content", [None, "{not json", "{}", '{"positions": []}', "[]"])
-def test_run_script_refuses_a_bad_capability_file_before_connecting(content, tmp_path, monkeypatch):
-    fake = types.ModuleType("ssm3.robodk_cell")
-    fake.CellError = FakeCellError
-    fake.connect = lambda: pytest.fail("connected to RoboDK before the capability file was read")
-    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", fake)
+def test_run_script_refuses_a_bad_capability_file_without_robodk(content, tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", None)  # importing it now fails, as without robodk
     capability = tmp_path / "capability.json"
     if content is not None:
         capability.write_text(content, encoding="utf-8")
