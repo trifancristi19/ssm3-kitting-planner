@@ -267,7 +267,7 @@ class _Run:
                 return kind, {}
             if kind == "drop_part" and step["function"] == "move_to" and held is not None:
                 self.faults.remove(kind)
-                return kind, {"part": held, "destination": self.cell.capability["parts"].get(held)}
+                return kind, {"part": held, "destination": self.cell.drop_destination()}
         return None
 
     def loop(self):

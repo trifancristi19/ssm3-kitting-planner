@@ -56,6 +56,8 @@ class SimulatedCell:
         self.capability = capability
         self._state = copy.deepcopy(state)
         self._pick_failures_pending = 0
+        # Where the held part was picked from, so a part without a bin can fall back there (proposal).
+        self._picked_from = None
 
     def state(self):
         """Return a deep copy of the current cell state (Table 7, cell state)."""
@@ -123,11 +125,20 @@ class SimulatedCell:
         """Move a part from a bin or slot into the gripper."""
         self._contents_list(source).remove(part)
         self._state["gripper"] = part
+        self._picked_from = source
 
     def release_from_gripper(self, target):
         """Move the held part onto the next level of a slot, or into the return position."""
         self._contents_list(target).append(self._state["gripper"])
         self._state["gripper"] = None
+        self._picked_from = None
+
+    def drop_destination(self):
+        """Where the held part falls if it slips out: its bin, or else back where it was picked from, else None."""
+        held = self._state["gripper"]
+        if held is None:
+            return None
+        return self.capability["parts"].get(held) or self._picked_from
 
     def consume_pick_failure(self):
         """Return True if an injected pick failure is still pending, and use one up."""
@@ -147,8 +158,10 @@ class SimulatedCell:
         next pick return failed, or the next `times` picks, as a gripper that cannot
         get hold of an awkward part. "drop_part" empties the gripper: the held part
         slips out and falls back into destination, by default the bin the capability
-        file names for it, as if it slipped just after it was lifted (proposal). part,
-        if given, must be the held part, so a scenario says in its log what slipped.
+        file names for it, as if it slipped just after it was lifted (proposal). A part
+        without a bin, such as a tile of the letter cell, falls back onto the slot it
+        was picked from (proposal). part, if given, must be the held part, so a
+        scenario says in its log what slipped.
         """
         if kind == "pick_failure":
             if isinstance(times, bool) or not isinstance(times, int) or times < 1:
@@ -167,10 +180,15 @@ class SimulatedCell:
             raise ValueError("the gripper is empty, so nothing can slip out of it")
         if part is not None and part != held:
             raise ValueError(f"the gripper holds {held!r}, not {part!r}")
-        destination = destination or self.capability["parts"].get(held)
-        if not self.is_bin(destination):
-            raise ValueError(f"a dropped part falls into a bin, and {destination!r} is not a bin")
+        destination = destination or self.drop_destination()
+        back = destination is not None and destination == self._picked_from and self.is_slot(destination)
+        if not (self.is_bin(destination) or back):
+            raise ValueError(f"a dropped part falls into a bin or back onto the slot it was picked from, and "
+                             f"{destination!r} is not a bin or that slot")
+        if back and not self.is_free(destination):
+            raise ValueError(f"{destination!r} is not free")
         self._state["gripper"] = None
+        self._picked_from = None
         self._contents_list(destination).append(held)
 
     def _move_part(self, part, source, destination):

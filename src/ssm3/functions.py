@@ -115,6 +115,8 @@ def place_problem(cell, part, slot, level=None):
         return Problem("blocked", "ARM_NOT_THERE", f"The arm is at {state['arm']}, not at {slot}")
     if cell.is_return(slot):
         if not cell.is_free(slot):
+            if not cell.capability["limits"]["return_capacity"]:
+                return Problem("blocked", "LIMIT", f"{slot} takes no parts in this cell (return_capacity 0)")
             return Problem("blocked", "LIMIT", f"{slot} is full (return_capacity)")
         return None
     # A place without a level means the base, only so that older plans stay valid (Chapter 5).
