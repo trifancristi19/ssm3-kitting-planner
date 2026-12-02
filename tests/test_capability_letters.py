@@ -62,10 +62,12 @@ def spell(state, word):
 # The file
 
 def test_the_letter_capability_file_has_the_same_sections_as_the_others_and_notes(letters):
-    # notes says in words what the names mean, for the planner prompt (proposal).
+    # notes says in words what the names mean, for the planner prompt (proposal). Only what they name is tested,
+    # so the wording can change.
     assert set(letters) == {"positions", "parts", "limits", "vocabulary", "notes"}
-    assert letters["notes"] == ["The tiles start on the tray, TRAY_1 to TRAY_7, in any order.",
-                                "The kit is KIT_1 to KIT_7 and reads from left to right, so a word starts on KIT_1."]
+    tray_note, kit_note = letters["notes"]
+    assert "TRAY_1" in tray_note and "TRAY_7" in tray_note
+    assert "KIT_1" in kit_note and "KIT_7" in kit_note and "left to right" in kit_note
 
 
 def test_tray_and_kit_positions_are_slots_with_one_level(letters):
@@ -100,10 +102,28 @@ def test_every_tile_reads_as_its_letter(letters):
     assert vocabulary["parts"] == {tile: [tile.split("_")[1].lower()] for tile in TILES}
 
 
-def test_max_steps_covers_spelling_all_seven_tiles(letters):
-    # Four steps per tile and the move home: 29 for SORTING, within max_steps (DD21).
-    steps, _ = spell(shuffled(letters), "SORTING")
-    assert len(steps) == 29 <= letters["limits"]["max_steps"]
+def test_max_steps_covers_clearing_a_full_kit_and_spelling_all_seven_tiles(letters):
+    # Review of #19: "Clear the kit, then spell the word RING in the kit" from a full kit took 44 steps in the demo.
+    # The largest order of the cell clears seven tiles from the kit and spells seven: four steps per tile each
+    # time and the move home, 57 steps, within max_steps 60 (DD21 calls 40 a starting value to adjust).
+    full_kit = empty_state(letters)
+    for number, letter in enumerate("SORTING", start=1):
+        full_kit["slots"][f"KIT_{number}"] = [f"LETTER_{letter}"]
+    clear = []
+    for number, letter in enumerate("SORTING", start=1):
+        kit, tray, part = f"KIT_{number}", f"TRAY_{number}", f"LETTER_{letter}"
+        clear += [{"function": "move_to", "args": {"position": kit}},
+                  {"function": "pick", "args": {"part": part, "source": kit}},
+                  {"function": "move_to", "args": {"position": tray}},
+                  {"function": "place", "args": {"part": part, "slot": tray, "level": "base"}}]
+    cleared = check(clear, full_kit, letters)
+    assert cleared["verdict"] == "run", cleared
+    cell = SimulatedCell(letters, full_kit)
+    from ssm3 import functions
+    for step in clear:
+        getattr(functions, step["function"])(cell, **step["args"])
+    spelled, _ = spell(cell.state(), "SORTING")
+    assert len(clear) + len(spelled) == 57 <= letters["limits"]["max_steps"] == 60
 
 
 # The cell and the checker with the letter file
