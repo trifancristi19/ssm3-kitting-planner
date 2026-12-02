@@ -135,12 +135,21 @@ def capability_from_station(at, holding=None):
     takes no parts (return_capacity 0), because the tray itself is where tiles go back to.
     Parts map to no bin. The vocabulary is left empty, because this file is only for checking
     a plan, not for the order check of DD25.
+
+    max_steps lets every tile move twice, for example from the kit to the tray and back
+    into the kit, at four steps per move (move_to, pick, move_to, place), plus the move
+    home: 57 for seven tiles (proposal, DD21 starts at 40 and is adjusted after the pilot,
+    OD4). "Clear the kit, then spell the word RING in the kit" from a full kit takes 44
+    steps, 45 with the move home, which four steps per tile would stop. Only the step
+    budget of the orchestrator reads max_steps. write_program and the checker do not, so
+    the number only matters when this capability is given to an orchestrator run.
     """
     tiles = sorted([tile for tile in at.values() if tile] + ([holding] if holding else []))
     return {
         "positions": {"home": "HOME", "bins": [], "slots": sorted(at, key=_position_key), "return": "RETURN"},
         "parts": {tile: None for tile in tiles},
-        "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0, "max_steps": 4 * len(tiles)},
+        "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0,
+                   "max_steps": 2 * 4 * len(tiles) + 1},
         "vocabulary": {"nouns": ["letter", "tile", "piece"], "parts": {}},
     }
 
@@ -150,8 +159,10 @@ def state_from_station(at, holding, capability):
 
     at maps every TRAY_ and KIT_ position of the station to its tile or None, and
     holding is the tile in the gripper or None (ssm3.robodk_cell.Cell). The positions of
-    the station and the slots of the capability file must be the same, otherwise the plan
-    would be made for another cell. The arm starts at home.
+    the station and the slots of the capability file must be the same, and every tile of
+    the station must be a part of the capability file, and in one place only, otherwise
+    the plan would be made for another cell. The whole station is refused then, also when
+    the plan would not touch the tile. The arm starts at home.
     """
     slots = capability["positions"]["slots"]
     if set(at) != set(slots):
@@ -159,6 +170,13 @@ def state_from_station(at, holding, capability):
         extra = sorted(set(at) - set(slots))
         raise PlanRefused(f"the station and the capability file differ: not in the station {missing}, "
                           f"not in the capability file {extra}")
+    tiles = [tile for tile in at.values() if tile] + ([holding] if holding else [])
+    unknown = sorted(tile for tile in tiles if tile not in capability["parts"])
+    if unknown:
+        raise PlanRefused(f"the station holds tiles that are not parts of the capability file: {', '.join(unknown)}")
+    twice = sorted({tile for tile in tiles if tiles.count(tile) > 1})
+    if twice:
+        raise PlanRefused(f"the station holds the same tile in two places: {', '.join(twice)}")
     return {
         "bins": {name: [] for name in capability["positions"]["bins"]},
         "slots": {name: [at[name]] if at[name] else [] for name in slots},

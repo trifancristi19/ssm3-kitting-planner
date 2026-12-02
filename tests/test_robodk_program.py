@@ -14,6 +14,8 @@ from datetime import datetime
 import pytest
 
 from ssm3 import robodk_program
+from ssm3.checker import check
+from ssm3.orchestrator import step_budget
 from ssm3.robodk_program import (
     PlanRefused,
     call_problem,
@@ -177,6 +179,37 @@ def test_state_from_station(state):
 def test_state_from_station_refuses_another_cell(capability):
     with pytest.raises(PlanRefused, match="differ"):
         state_from_station({"TRAY_1": "LETTER_C"}, None, capability)
+
+
+@pytest.mark.parametrize("at, holding, tile", [(AT | {"KIT_1": "LETTER_O_1"}, None, "LETTER_O_1"),
+                                               (AT, "LETTER_X", "LETTER_X")])
+def test_state_from_station_refuses_tiles_the_capability_file_does_not_know(capability, at, holding, tile):
+    with pytest.raises(PlanRefused, match=f"not parts of the capability file: {tile}$"):
+        state_from_station(at, holding, capability)
+
+
+@pytest.mark.parametrize("at, holding", [(AT | {"KIT_1": "LETTER_C"}, None), (AT, "LETTER_C")])
+def test_state_from_station_refuses_a_tile_in_two_places(capability, at, holding):
+    with pytest.raises(PlanRefused, match="same tile in two places: LETTER_C$"):
+        state_from_station(at, holding, capability)
+
+
+def test_the_station_step_budget_covers_clearing_a_full_kit_and_spelling_a_word():
+    # Only matters when the station capability goes to an orchestrator run: write_program ignores max_steps.
+    # The kit reads SORTING and the order is "Clear the kit, then spell the word RING in the kit".
+    tiles = [f"LETTER_{letter}" for letter in "SORTING"]
+    at = {f"TRAY_{n}": None for n in range(1, 8)} | {f"KIT_{n}": tile for n, tile in enumerate(tiles, start=1)}
+    capability = capability_from_station(at)
+    plan = []
+    for n, tile in enumerate(tiles, start=1):
+        plan += move(tile, f"KIT_{n}", f"TRAY_{n}")
+    for n, letter in enumerate("RING", start=1):
+        plan += move(f"LETTER_{letter}", f"TRAY_{'SORTING'.index(letter) + 1}", f"KIT_{n}")
+    plan.append({"function": "move_to", "args": {"position": "HOME"}})
+    assert len(plan) == 45  # 44 steps and the move home
+    assert step_budget(capability) == 2 * 4 * len(tiles) + 1 == 57
+    assert len(plan) <= step_budget(capability)
+    assert check(plan, state_from_station(at, None, capability), capability)["verdict"] == "run"
 
 
 def test_kit_word_reads_left_to_right_with_gaps():
