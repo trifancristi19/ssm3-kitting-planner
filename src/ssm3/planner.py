@@ -182,8 +182,11 @@ def _answer_text(capability):
         answer = answer.replace('"position": "SLOT_2"', f'"position": "{second}"').replace(
             '"target": {"SLOT_1"', f'"target": {{"{first}"')
     if _one_level(capability):
-        answer = answer.replace("every tray slot, each with its parts from the base up, and [] for an empty slot",
-                                "every slot, each with its part, and [] for an empty slot")
+        # In the letter cell "tray" names TRAY_1 to TRAY_7, so the target is not called the tray (review of #20).
+        answer = answer.replace("target is the tray you intend when the plan is done: every tray slot, each with its "
+                                "parts from the base up, and [] for an empty slot",
+                                "target is every slot as you intend it when the plan is done, all of them and not "
+                                "only some: each slot with its part, and [] for an empty slot")
     return answer
 
 

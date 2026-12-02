@@ -134,7 +134,11 @@ class SimulatedCell:
         self._picked_from = None
 
     def drop_destination(self):
-        """Where the held part falls if it slips out: its bin, or else back where it was picked from, else None."""
+        """Where the held part falls if it slips out: its bin, or else back where it was picked from, else None.
+
+        A tile that is in the gripper in the start state was not picked in this run, so it has no place to fall
+        back to, and a drop fault stops the run safely with FAILURE_NOT_APPLIED.
+        """
         held = self._state["gripper"]
         if held is None:
             return None
