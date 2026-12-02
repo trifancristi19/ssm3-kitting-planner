@@ -12,6 +12,7 @@ Study 1, the model tests (353 runs), is finished. Its task set and checker are i
 ```
 config/capability_example.json   example capability file from Design Document Chapter 6
 config/capability_kitting.json   parts and bins of DD24: 2x2 and 2x4 bricks in three colours
+config/capability_letters.json   the RoboDK letter cell: TRAY_1 to TRAY_7, KIT_1 to KIT_7 and the SORTING tiles
 config/example_tasks.json        example DD23 tasks with operator answers and start states
 config/recipe_table.json         recipe table of the baseline: the layouts of KIT_A, KIT_B and KIT_C (DD24)
 config/task_set_kits.json        kit tasks: build every kit, change every kit into every other (DD23, DD24)
@@ -103,7 +104,7 @@ Without a file it opens the newest log in `demo_logs/`.
 .venv\Scripts\python scripts\run_study.py --no-llm --reps 1
 ```
 
-runs every task of the task set (`config/example_tasks.json` by default, `--tasks config\task_set_kits.json` for the kit tasks) with the baseline, the open loop and the closed loop, each run from the task's own start state, and prints the evaluator tables at the end. The language model only gets the order text and the protected slots, the baseline the structured order. `--conditions default names` adds the names-only prompt of DD22 (closed loop only), and `--cases clean pick-failure` adds runs where the first pick fails, for the recovery measure. The logs and `manifest.json` go to a new folder in `study_logs/`, which git ignores. Before any model call it prints how many runs and at most how many model calls the study needs, and the language model runs only start with `--yes`, because they use the free-tier limit. Without a key only the baseline runs.
+runs every task of the task set (`config/example_tasks.json` by default, `--tasks config\task_set_kits.json` for the kit tasks) with the baseline, the open loop and the closed loop, each run from the task's own start state, and prints the evaluator tables at the end. The language model only gets the order text and the protected slots, the baseline the structured order. `--conditions default names` adds the names-only prompt of DD22 (closed loop only), and `--cases clean pick-failure` adds runs where the first pick fails, for the recovery measure. The logs and `manifest.json` go to a new folder in `study_logs/`, which git ignores, with the logs in one subfolder per case and condition (`clean-default`, `pick-failure-default`, `clean-names`). The runner prints the tables per case and keeps the names condition apart from the main comparison (DD22). To score a study again, give `scripts/evaluate.py` the logs of one subfolder at a time, so two cases or two conditions are never pooled. PowerShell and cmd do not expand `*.jsonl` themselves, so in PowerShell write `.venv\Scripts\python scripts\evaluate.py (Get-ChildItem study_logs\<folder>\clean-default\*.jsonl).FullName`. In Git Bash `study_logs/<folder>/clean-default/*.jsonl` works as it is. Before any model call it prints how many runs and at most how many model calls the study needs, and the language model runs only start with `--yes`, because they use the free-tier limit. Without a key only the baseline runs.
 
 ### Evaluator table
 
