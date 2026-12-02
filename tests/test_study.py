@@ -76,9 +76,20 @@ def test_every_task_runs_with_every_approach_and_repetition(tasks, capability, t
         assert entry["outcome"] == expected, entry
     names = [Path(path).name for e in manifest for path in e["logs"]]
     assert len(names) == len(set(names)) == len(manifest)
-    # Only the run logs end in .jsonl, so scripts/evaluate.py can take every *.jsonl of the folder.
+    # Only the run logs end in .jsonl, so scripts/evaluate.py can take every *.jsonl of a subfolder.
     assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == manifest
-    assert len(list(tmp_path.glob("*.jsonl"))) == len(manifest)
+    assert len(list(tmp_path.rglob("*.jsonl"))) == len(manifest)
+
+
+def test_the_logs_go_into_one_subfolder_per_case_and_condition(tasks, capability, tmp_path):
+    # Review of #17: scripts/evaluate.py on the whole folder pooled the cases.
+    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, FakeModel(tasks, capability), reps=1,
+                   conditions=("default", "names"), cases=("clean", "pick-failure"))
+    folders = {Path(path).parent.name for entry in manifest for path in entry["logs"]}
+    assert folders == {"clean-default", "clean-names", "pick-failure-default", "pick-failure-names"}
+    for entry in manifest:
+        assert all(Path(path).parent == tmp_path / f"{entry['case']}-{entry['condition']}" for path in entry["logs"])
+    assert list(tmp_path.glob("*.jsonl")) == [] and (tmp_path / "manifest.json").exists()
 
 
 def test_the_baseline_builds_done_and_ask_tasks_and_refuses_refuse_tasks(tasks, capability, tmp_path):
@@ -170,12 +181,17 @@ def test_the_names_condition_runs_with_the_closed_loop_only_and_logs_its_own_pro
 
 
 def test_the_evaluator_keeps_the_two_conditions_apart(tasks, capability, tmp_path):
-    # Review of #17: with one prompt version for both, the tables pooled the default and names runs.
+    # Review of #17: the names runs pooled first into the condition table, then into the closed loop of the summary.
     manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, FakeModel(tasks, capability),
-                   reps=1, approaches=("closed loop",), conditions=("default", "names"))
-    conditions = study.evaluate(manifest, tasks)["clean"]["conditions"]
-    assert len(conditions) == 2
-    assert any(label.endswith("+names") for label in conditions)
+                   reps=2, conditions=("default", "names"))
+    results = study.evaluate(manifest, tasks)
+    assert set(results) == {"clean", "clean / names"}
+    summary = results["clean"]["summary"]
+    assert summary["closed loop"]["runs"] == summary["open loop"]["runs"] == summary["baseline"]["runs"] == 2
+    assert not any(label.endswith("+names") for label in results["clean"]["conditions"])
+    assert set(results["clean / names"]["summary"]) == {"closed loop"}
+    [label] = results["clean / names"]["conditions"]
+    assert label.endswith("+names")
 
 
 def test_the_pick_failure_case_makes_the_first_pick_fail_and_the_closed_loop_recover(tasks, capability, tmp_path):
@@ -230,6 +246,28 @@ def test_the_real_planner_waits_as_long_as_the_provider_asks(monkeypatch):
     assert sleeps == [31]
 
 
+def test_the_provider_wait_comes_before_the_next_call_and_only_when_it_makes_sense(monkeypatch):
+    # Review of #17: no wait after the last attempt of a run, and a negative wait never reaches sleep.
+    answers = iter([planner_module.ProviderLimit("429", retry_after=wait) for wait in (-5, 0, 10)])
+
+    def limited(prompt, settings=None):
+        raise next(answers)
+
+    monkeypatch.setattr(planner_module, "call_model", limited)
+    sleeps = []
+    plan = study.llm_planner_factory({"model": "m"}, delay=2, sleep=sleeps.append)({"order_id": "T"}, "open loop",
+                                                                                  "default")
+    state = {"bins": {}, "slots": {}, "return": [], "gripper": None, "arm": "HOME"}
+    capability = {"positions": {"home": "HOME", "bins": [], "slots": [], "return": "RETURN"}, "parts": {},
+                  "limits": {"levels_per_slot": 2, "parts_in_gripper": 1, "return_capacity": 8, "max_steps": 40}}
+    for _ in range(3):
+        with pytest.raises(planner_module.ProviderLimit):
+            plan("order", state, capability, [])
+    # First call: no wait. After -5: only the delay. After 0: one second is less than the delay, so the delay.
+    # The 10 seconds after the last call are not waited, because no call follows.
+    assert sleeps == [2, 2]
+
+
 def test_without_a_key_the_model_runs_are_skipped_and_the_baseline_still_runs(tasks, capability, tmp_path):
     def no_key(task, text, state, history):
         raise planner_module.ModelAccessError("GROQ_API_KEY is not set")
@@ -243,6 +281,22 @@ def test_without_a_key_the_model_runs_are_skipped_and_the_baseline_still_runs(ta
         by_approach.setdefault(entry["approach"], set()).add(entry["status"])
     assert by_approach == {"baseline": {"done"}, "open loop": {"skipped"}, "closed loop": {"skipped"}}
     assert sum("Skipping the language model runs" in line for line in lines) == 1
+    # Review of #17: the run the refused key stopped leaves no half log, so the folder holds only baseline logs.
+    logs = sorted(path.name for path in tmp_path.rglob("*.jsonl"))
+    assert logs == sorted(Path(path).name for entry in manifest for path in entry["logs"])
+    assert logs and all("-baseline-" in name for name in logs)
+
+
+def test_a_key_refused_after_a_provider_limit_deletes_every_attempt_of_that_run(tasks, capability, tmp_path):
+    answers = iter([planner_module.ProviderLimit("429"), planner_module.ModelAccessError("401 invalid key")])
+
+    def limited_then_refused(task, text, state, history):
+        raise next(answers)
+
+    manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path,
+                   FakeModel(tasks, capability, limited_then_refused), reps=1, approaches=("open loop",))
+    assert [(entry["status"], entry["logs"]) for entry in manifest] == [("skipped", [])]
+    assert list(tmp_path.rglob("*.jsonl")) == []
 
 
 def test_a_folder_with_logs_of_the_same_runs_is_refused(tasks, capability, tmp_path):
@@ -310,7 +364,7 @@ def test_without_a_key_the_command_line_runs_the_baseline_only_and_leaves_no_mod
                           out=lines.append)
     assert "only the baseline runs" in lines[0]
     assert [e["approach"] for e in manifest] == ["baseline"]
-    assert len(list((tmp_path / "logs").glob("*.jsonl"))) == 1
+    assert len(list((tmp_path / "logs").rglob("*.jsonl"))) == 1
 
 
 def test_the_command_line_runs_the_baseline_only(tmp_path):

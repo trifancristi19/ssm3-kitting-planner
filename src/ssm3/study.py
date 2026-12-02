@@ -27,17 +27,24 @@ dropped in #16 and its pick failure case moved here.
   the run (an armed fault, FR11), so the recovery measure has runs to measure. A
   refuse task never picks, so it only runs clean. The evaluator scores every case
   separately, because a failure case would otherwise lower the task success of the
-  approaches that cannot recover.
+  approaches that cannot recover. It also scores the names condition apart from
+  the default runs, so the pilot never moves the main comparison (DD22).
 - The step budget of a task is twice the baseline plan for a task the baseline can
   build, else max_steps of the capability file (DD14, DD21, proposal).
 - A run that hits a provider limit is repeated at most three times from a fresh cell,
   each attempt with its own log, and is marked not run after that (DD21). When the
-  provider says how long to wait (at most two minutes), the runner waits that long
-  plus a second before the next attempt. When the key is missing, the command line
-  runs the baseline only and says why.
+  provider says how long to wait (0 to 120 seconds), the runner waits that long plus
+  a second before its next model call, so it never waits after the last call of a
+  study. When the key is missing, the command line runs the baseline only and says
+  why. A key that is refused in the middle of a study skips the remaining language
+  model runs, and the logs of the run it stopped are deleted, so the folder holds
+  no half run.
+- The logs go into one subfolder per case and condition, such as clean-default and
+  pick-failure-names, next to manifest.json, so scripts/evaluate.py on one
+  subfolder never pools two cases or two conditions (proposal).
 - The runner refuses to write into a folder that already holds a log of the same
-  run, because a log is appended to and two studies in one file would count as one
-  run. Redo not-run runs in a new folder.
+  run, in any subfolder, because a log is appended to and two studies in one file
+  would count as one run. Redo not-run runs in a new folder.
 
 Every model call uses the free-tier limit of the key's owner, so the command line
 prints how many runs and at most how many model calls a study needs, and starts the
@@ -47,6 +54,7 @@ runner a fake planner.
     .venv\\Scripts\\python scripts\\run_study.py --no-llm --reps 1
     .venv\\Scripts\\python scripts\\run_study.py --tasks config\\task_set_kits.json --no-llm --reps 1
     .venv\\Scripts\\python scripts\\run_study.py --reps 5 --cases clean pick-failure --yes
+    .venv\\Scripts\\python scripts\\evaluate.py study_logs\\<folder>\\clean-default\\*.jsonl
 """
 
 import argparse
@@ -131,23 +139,25 @@ def llm_planner_factory(settings, delay=DELAY, sleep=time.sleep):
     """Return make(order, approach, condition) for the real model.
 
     order is the plain-language view of the task (planner_order). The planner waits delay seconds between two
-    model calls, and after a provider limit with a wait of at most MAX_PROVIDER_WAIT seconds it waits that long
-    plus one second before the limit ends the attempt, so the next attempt does not use itself up at once.
+    model calls. After a provider limit with a wait of 0 to MAX_PROVIDER_WAIT seconds, the next model call waits
+    that long plus one second, so the next attempt does not use itself up at once. The wait comes before the next
+    call, not after the limit, so a run that is already lost, or the end of the study, waits for nothing.
     """
-    calls = {"n": 0}
+    calls = {"n": 0, "wait": 0}
 
     def make(order, approach, condition):
         inner = planner_module.llm_planner(settings, function_detail=CONDITIONS[condition])
 
         def plan(*args):
-            if calls["n"] and delay:
-                sleep(delay)
-            calls["n"] += 1
+            wait = max(delay if calls["n"] else 0, calls["wait"])
+            if wait:
+                sleep(wait)
+            calls["n"], calls["wait"] = calls["n"] + 1, 0
             try:
                 return inner(*args)
             except ProviderLimit as error:
-                if error.retry_after is not None and error.retry_after <= MAX_PROVIDER_WAIT:
-                    sleep(error.retry_after + 1)
+                if error.retry_after is not None and 0 <= error.retry_after <= MAX_PROVIDER_WAIT:
+                    calls["wait"] = error.retry_after + 1
                 raise
 
         return plan
@@ -162,6 +172,11 @@ def expected_plan(task, capability, recipes=None, initial_states=None):
 
 
 # Runs
+
+def log_folder(log_dir, case, condition):
+    """The subfolder of the logs of one case and condition, such as clean-default (proposal)."""
+    return Path(log_dir) / f"{case}-{condition}"
+
 
 def run_name(task_id, approach, condition, case, rep, attempt=1):
     name = f"{task_id}-{approach.replace(' ', '-')}-{condition}-{case}-r{rep}"
@@ -205,13 +220,17 @@ def model_call_bound(tasks, runs, capability, recipes=None, initial_states=None)
 
 def _existing_logs(log_dir, runs):
     names = {run_name(task_id, approach, condition, case, rep) for task_id, approach, condition, case, rep in runs}
-    return sorted(path.name for path in Path(log_dir).glob("*.jsonl")
+    return sorted(path.name for path in Path(log_dir).rglob("*.jsonl")
                   if path.stem in names or path.stem.split("-attempt-")[0] in names)
 
 
 def run_one(task, approach, condition, case, rep, *, capability, log_dir, planner, info, recipes=None,
             initial_states=None):
-    """Run one task once with one approach, repeated after a provider limit (DD21). Returns the manifest entry."""
+    """Run one task once with one approach, repeated after a provider limit (DD21). Returns the manifest entry.
+
+    A ModelAccessError, a key that is missing or refused, deletes the logs of this run and is raised again, so the
+    runner skips the run without leaving a half log in the folder.
+    """
     attempts = itertools.count(1)
     budget_plan = expected_plan(task, capability, recipes, initial_states)
     state = start_state(task, initial_states)
@@ -231,7 +250,12 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
                          protected=task["protected"], expected_plan=budget_plan, faults=CASES[case],
                          info={**info, "condition": condition, "case": case, "repetition": rep, "attempt": number})
 
-    result = run_with_provider_repeats(attempt)
+    try:
+        result = run_with_provider_repeats(attempt)
+    except planner_module.ModelAccessError:
+        for log in logs:
+            log.path.unlink(missing_ok=True)
+        raise
     summary = result["result"] or {}
     return {"order_id": task["order_id"], "approach": approach, "condition": condition, "case": case,
             "repetition": rep, "status": result["status"], "attempts": result["attempts"],
@@ -250,7 +274,8 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
 
     make_planner(order, approach, condition) returns the planner of a language model run, from the plain-language
     view of the order only. Without it, only the baseline runs. A ModelAccessError skips the remaining language
-    model runs with the reason. The manifest, manifest.json (not .jsonl, so "*.jsonl" in the folder holds only run
+    model runs with the reason, and the run it stopped leaves no log. The logs go into one subfolder per case and
+    condition (log_folder). The manifest, manifest.json (not .jsonl, so "*.jsonl" in the folder holds only run
     logs), is written after every run, so an interrupted study keeps it.
     """
     log_dir = Path(log_dir)
@@ -278,7 +303,8 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
             planner = make_planner(planner_order(task), approach, condition)
             run_info = {"approach": approach, **(info or {}), "prompt_version": prompt_label(condition)}
         try:
-            entry = run_one(task, approach, condition, case, rep, capability=capability, log_dir=log_dir,
+            entry = run_one(task, approach, condition, case, rep, capability=capability,
+                            log_dir=log_folder(log_dir, case, condition),
                             planner=planner, info=run_info, recipes=recipes, initial_states=initial_states)
         except planner_module.ModelAccessError as error:
             skipped = f"the language model cannot be used: {error}"
@@ -293,17 +319,26 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
     return manifest
 
 
-def evaluate(manifest, tasks):
-    """The measures of the evaluator for the runs of this study, per case: {case: result} (FR12).
+def section(case, condition):
+    """The name of one part of the evaluation: the case, and the condition when it is not the default."""
+    return case if condition == "default" else f"{case} / {condition}"
 
-    Every log is scored, also the attempts after a provider limit, which the evaluator lists as not run.
+
+def evaluate(manifest, tasks):
+    """The measures of the evaluator for the runs of this study, per case and condition: {section: result} (FR12).
+
+    The default runs of a case, the baseline among them, are the main comparison. Every other condition, such as
+    names, is scored on its own, so the pilot never pools into the closed loop of the main comparison (DD22, review
+    of #17). Every log is scored, also the attempts after a provider limit, which the evaluator lists as not run.
     """
     task_set = {task_id: evaluator_task(task) for task_id, task in tasks.items()}
     results = {}
-    for case in CASES:
-        logs = [path for entry in manifest if entry.get("case", "clean") == case for path in entry["logs"]]
+    for case, condition in itertools.product(CASES, CONDITIONS):
+        logs = [path for entry in manifest
+                if (entry.get("case", "clean"), entry.get("condition", "default")) == (case, condition)
+                for path in entry["logs"]]
         if logs:
-            results[case] = compute_measures(logs, task_set)
+            results[section(case, condition)] = compute_measures(logs, task_set)
     return results
 
 
@@ -316,9 +351,12 @@ def main(argv=None, out=print, sleep=time.sleep):
     parser.add_argument("--recipes", default=str(RECIPE_FILE), help="recipe table of DD24, for kit tasks")
     parser.add_argument("--initial-states", help="JSON file of start states by order ID, for tasks without one")
     parser.add_argument("--approaches", nargs="+", choices=("baseline", "open", "closed"),
-                        default=["baseline", "open", "closed"], help="which approaches to run")
+                        default=["baseline", "open", "closed"],
+                        help="which approaches to run. Without a key the open and closed loop are left out "
+                             "and only the baseline runs, also when it was not asked for")
     parser.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS), default=["default"],
-                        help="pilot conditions of DD22 (names runs with the closed loop only)")
+                        help="pilot conditions of DD22. names runs with the closed loop only, and the "
+                             "baseline still runs once, whatever the conditions")
     parser.add_argument("--cases", nargs="+", choices=tuple(CASES), default=["clean"],
                         help="clean, and pick-failure for the recovery measure")
     parser.add_argument("--reps", type=int, default=REPETITIONS, help=f"repetitions per run ({REPETITIONS})")
@@ -380,13 +418,13 @@ def main(argv=None, out=print, sleep=time.sleep):
                              info=info, recipes=recipes, initial_states=initial_states, out=out)
     except ValueError as error:
         raise SystemExit(str(error)) from None
-    out(f"Run logs and manifest.json are in {log_dir.resolve()}")
-    for case, result in evaluate(manifest, tasks).items():
-        out(f"\n== Case: {case} ==")
+    out(f"Run logs (one subfolder per case and condition) and manifest.json are in {log_dir.resolve()}")
+    for name, result in evaluate(manifest, tasks).items():
+        out(f"\n== Case: {name} ==")
         out(format_table(result))
     return manifest
 
 
 __all__ = ["APPROACHES", "CASES", "CONDITIONS", "ProviderLimit", "REPETITIONS", "baseline_planner", "evaluate",
-           "expected_plan", "llm_planner_factory", "main", "model_call_bound", "plan_runs", "prompt_label",
-           "run_one", "run_study", "start_state"]
+           "expected_plan", "llm_planner_factory", "log_folder", "main", "model_call_bound", "plan_runs",
+           "prompt_label", "run_one", "run_study", "section", "start_state"]
