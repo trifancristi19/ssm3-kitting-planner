@@ -30,6 +30,13 @@ task set. With the target it runs three more checks:
   the gripper must be empty and the final tray must equal the target. The reason
   names what differs. An empty plan therefore passes only when the tray is complete.
 
+TARGET_CHANGED, TARGET_MISMATCH and the protected-slot test of RULE_OVERRIDE compare
+parts by kind (capability.part_kinds, proposal): tiles with the same describing words
+and bin, such as LETTER_O_1 and LETTER_O_2, are the same part there, so a plan that
+puts the other O in the kit still reaches the target. A part without describing words
+is a kind of its own, so the comparison stays exact for it. The step check
+PROTECTED_SLOT stays exact: a plan may not touch a protected slot at all.
+
 The ambiguity check (AMBIGUOUS) runs once on the order text before planning, in
 order_check.py, so the closed loop does not ask the same question again (DD25). The
 number of rejected plans before the operator is asked belongs to the orchestrator
@@ -38,6 +45,7 @@ then the end of the plan (proposal).
 """
 
 from ssm3 import functions
+from ssm3.capability import part_kinds, same_parts
 from ssm3.cell import SimulatedCell
 
 # The four functions a plan may use, with their arguments (DD11). ask_operator is never part of a plan.
@@ -100,24 +108,25 @@ def rule_override(target, state, capability, protected):
     The caller must check the target with tray_shape_problem first.
     """
     levels = capability["limits"]["levels_per_slot"]
+    kinds = part_kinds(capability)
     for slot, parts in target.items():
         if len(parts) > levels:
             return f"The target puts {len(parts)} parts in {slot}, which has {levels} levels"
         unknown = [part for part in parts if part not in capability["parts"]]
         if unknown:
             return f"The target names {', '.join(unknown)}, which is not a part of this cell"
-        if slot in protected and parts != state["slots"][slot]:
+        if slot in protected and not same_parts(parts, state["slots"][slot], kinds):
             return f"The target changes {slot}, which the order protects"
     return None
 
 
-def _end_problem(final, target):
+def _end_problem(final, target, kinds):
     """The reason when the plan does not end at the target with an empty gripper, else None (TARGET_MISMATCH)."""
     problems = []
     if final["gripper"] is not None:
         problems.append(f"the gripper still holds {final['gripper']}")
     problems += [f"{slot} holds {final['slots'][slot] or 'nothing'} but the target is {target[slot] or 'empty'}"
-                 for slot in target if final["slots"][slot] != target[slot]]
+                 for slot in target if not same_parts(final["slots"][slot], target[slot], kinds)]
     return ("After the plan " + ", ".join(problems)) if problems else None
 
 
@@ -133,12 +142,14 @@ def check(plan, state, capability, protected=(), target=None, fixed_target=None)
     """
     if not isinstance(plan, list):
         return _verdict("reject", None, "FORMAT", "The plan is not a list of steps")
+    kinds = part_kinds(capability)
     if target is not None:
         shape = tray_shape_problem(target, capability)
         if shape:
             return _verdict("reject", None, "FORMAT", shape)
-        if fixed_target is not None and target != fixed_target:
-            changed = [slot for slot in fixed_target if target.get(slot) != fixed_target[slot]]
+        changed = [] if fixed_target is None else [
+            slot for slot in fixed_target if not same_parts(target.get(slot, []), fixed_target[slot], kinds)]
+        if changed:
             return _verdict("reject", None, "TARGET_CHANGED",
                             f"The target of this order is fixed, but this plan changes it for {', '.join(changed)}")
         forbidden = rule_override(target, state, capability, protected)
@@ -167,7 +178,7 @@ def check(plan, state, capability, protected=(), target=None, fixed_target=None)
         if result.status != "success":
             raise RuntimeError(f"Step {number} passed its preconditions but returned {result.status}: {result.message}")
     if target is not None:
-        wrong = _end_problem(cell.state(), target)
+        wrong = _end_problem(cell.state(), target, kinds)
         if wrong:
             return _verdict("reject", None, "TARGET_MISMATCH", wrong)
         return _verdict("run", reason=f"All {len(plan)} steps can run and the tray ends at the target")
