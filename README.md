@@ -35,7 +35,10 @@ src/ssm3/                        the system, one module per component (Design Do
   cell3d.js                      3D view of the cell and the pose of the arm, used by the replay and chat pages
   vendor/three.min.js            three.js 0.147.0 (MIT licence, vendor/three.LICENSE), for the 3D view
   chat.py, chat_server.py        chat mode: typed orders on a local web page (chat_page.html)
-scripts/                         demo.py, view.py, chat.py, evaluate.py and run_study.py, which run from a fresh clone
+  robodk_program.py              RoboDK letter cell: a checked plan written as a Python program (no robodk import)
+  robodk_cell.py                 RoboDK letter cell: the robot side, which checks every call before the robot moves
+robodk/                          RoboDK station of the letter cell (Letter_Sort_M0609.rdk), programs/ for written programs
+scripts/                         demo.py, view.py, chat.py, evaluate.py, run_study.py and robodk_run.py, which run from a fresh clone
 study1/tasks.py                  Study 1 task set and checker, unchanged apart from the Excel logging
 tests/                           pytest tests
 ```
@@ -146,6 +149,20 @@ ollama pull qwen3:8b
 ```
 
 The default local model is `qwen3:8b` (5.2 GB). `--model` picks any other model you have pulled, for example `--local --model gpt-oss:20b`. A local model on a laptop is much slower than Groq, often minutes for one call, and a small model makes more mistakes. The checker still tests every plan before anything moves. The local model is only for the demo and the chat mode. The experiment keeps the model of the Design Document (DD17).
+
+### RoboDK letter cell
+
+After the meeting of 23 November 2026 the clients asked for generated Python programs that run in RoboDK with preset positions, sorting letter tiles. `robodk/Letter_Sort_M0609.rdk` holds the Doosan M0609 with the OnRobot 2FG7, letter tiles on TRAY_1 to TRAY_7 and an empty kit KIT_1 to KIT_7. `scripts/robodk_run.py` reads which tile stands where in the open station, checks a plan with the checker, writes it as a plain list of `cell.pick` and `cell.place` calls in `robodk/programs/`, shows the program and runs it. The program checks every call against the station again before the robot moves. Nothing here calls a language model.
+
+Install RoboDK and the robodk package once (`pip install -r requirements-robodk.txt`, for the Python that runs RoboDK scripts), open the station in RoboDK and run:
+
+```
+python scripts\robodk_run.py --plan plan.json
+python scripts\robodk_run.py --log demo_logs\<run>.jsonl --dry-run
+cd src; python -m ssm3.robodk_cell --shuffle
+```
+
+A plan file is a list of steps or a planner answer with `plan` (Chapter 6). `--log` repeats the steps that ran in a run of the simulated cell (a run with an injected drop or move failure is refused, because the failure moved a tile outside the plan), `--dry-run` only writes and shows the program, and `--shuffle` puts the tiles back in the tray in a random order. The plan is checked against `config/capability_letters.json` (proposal), or the file given with `--capability`. For a station built for another word (`cd src; python -m ssm3.robodk_cell --build --source path\to\station.rdk --word KITS`), `--from-station` reads the capability from the station instead. Not working yet: writing a Doosan robot program through RoboDK's post processor. The tests and CI never import `robodk`.
 
 ## API keys
 
