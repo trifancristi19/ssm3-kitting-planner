@@ -82,6 +82,13 @@ def test_every_brick_of_dd24_is_a_kind_of_its_own():
     assert len(set(kinds.values())) == len(kinds) == 6
 
 
+def test_every_tile_of_the_letter_cell_is_a_kind_of_its_own():
+    # The describing words decide what the target checks accept, so a typo in the vocabulary
+    # that gave two letters one word would make them one kind without any error.
+    kinds = part_kinds(load_capability(CONFIG / "capability_letters.json"))
+    assert len(set(kinds.values())) == len(kinds) == 7
+
+
 def test_parts_without_describing_words_are_compared_by_name():
     capability = load_capability(CONFIG / "capability_example.json")
     assert part_kinds(capability) == {part: part for part in capability["parts"]}

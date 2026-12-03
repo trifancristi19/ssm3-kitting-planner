@@ -15,16 +15,21 @@ from pathlib import Path
 
 import pytest
 
+from ssm3 import planner as planner_module
 from ssm3 import robodk_program
 from ssm3.checker import check
+from ssm3.console import ScriptedOperator
+from ssm3.logger import RunLog
 from ssm3.orchestrator import step_budget
 from ssm3.robodk_program import (
     PlanRefused,
+    accepted_target,
     call_problem,
     capability_from_station,
     first_problem,
     kit_word,
     plan_from_log,
+    plan_order,
     program_text,
     robot_calls,
     run_program,
@@ -573,3 +578,320 @@ def test_run_script_takes_only_one_capability_source(tmp_path, monkeypatch, caps
         load_run_script().main(["--plan", "plan.json", "--capability", "x.json", "--from-station"])
     assert stop.value.code == 2
     assert "not allowed with" in capsys.readouterr().err
+
+
+# Orders in plain words: plan_order and scripts/robodk_run.py --order, with a fake planner
+
+LETTERS = json.loads((robodk_program.SRC.parent / "config" / "capability_letters.json").read_text(encoding="utf-8"))
+RING_TARGET = {slot: [] for slot in SORTING_STATION} | {"TRAY_1": ["LETTER_S"], "TRAY_2": ["LETTER_O"],
+                                                         "TRAY_4": ["LETTER_T"]} | {
+    f"KIT_{n}": [f"LETTER_{letter}"] for n, letter in enumerate("RING", start=1)}
+RING_ANSWER = json.dumps({"plan": RING, "target": RING_TARGET})
+ORDER = "Spell the word RING in the kit."
+
+
+def answers(*raw):
+    """A fake planner that gives these raw answers in turn and records every call."""
+    calls = []
+
+    def planner(text, state, capability, history):
+        calls.append({"text": text, "state": state, "history": list(history or [])})
+        return raw[min(len(calls), len(raw)) - 1]
+
+    planner.calls = calls
+    return planner
+
+
+def test_ring_target_reads_the_kit_as_ring():
+    assert kit_word(RING_TARGET) == "RING___"
+    assert RING_TARGET["TRAY_3"] == [] and RING_TARGET["TRAY_7"] == []
+
+
+def test_plan_order_plans_on_the_station_state_and_returns_the_steps_that_ran():
+    planner = answers(RING_ANSWER)
+    log = RunLog("order")
+    summary, plan, target, state = plan_order(ORDER, SORTING_STATION, None, LETTERS, planner=planner,
+                                              operator=ScriptedOperator(), log=log, order_id="R-1")
+    assert summary["outcome"] == "done"
+    assert plan == RING
+    assert target == RING_TARGET
+    assert state == state_from_station(SORTING_STATION, None, LETTERS)
+    assert planner.calls[0]["state"] == state  # the planner saw the station, not a demo tray
+    start = log.of_kind("run_start")[0]
+    assert start["initial_state"] == state and start["order_id"] == "R-1"
+
+
+def test_plan_order_gives_no_plan_when_the_planner_refuses():
+    summary, plan, target, _ = plan_order(ORDER, SORTING_STATION, None, LETTERS,
+                                          planner=answers(json.dumps({"refuse": "No such word."})),
+                                          operator=ScriptedOperator(), log=RunLog("order"))
+    assert summary["outcome"] == "refused"
+    assert plan is None and target is None
+
+
+def test_plan_order_passes_a_question_to_the_operator():
+    planner = answers(json.dumps({"ask": "Which word?"}), RING_ANSWER)
+    operator = ScriptedOperator(["RING"])
+    log = RunLog("order")
+    summary, plan, _, _ = plan_order("Spell a word.", SORTING_STATION, None, LETTERS, planner=planner,
+                                     operator=operator, log=log)
+    assert operator.questions == ["Which word?"]
+    assert summary["outcome"] == "done" and plan == RING
+    assert log.of_kind("intervention")[0]["answer"] == "RING"
+
+
+def test_plan_order_in_the_closed_loop_returns_every_step_that_ran():
+    # The closed loop runs the first step of each plan, so the planner is asked again after every step.
+    rest = [json.dumps({"plan": RING[n:], "target": RING_TARGET}) for n in range(len(RING))]
+    planner = answers(*rest, json.dumps({"plan": [], "target": RING_TARGET}))
+    summary, plan, target, _ = plan_order(ORDER, SORTING_STATION, None, LETTERS, planner=planner,
+                                          operator=ScriptedOperator(), log=RunLog("order"), variant="closed loop")
+    assert summary["outcome"] == "done"
+    assert plan == RING and target == RING_TARGET
+
+
+def test_plan_order_returns_an_empty_plan_when_nothing_has_to_move():
+    target = {slot: [tile] if tile else [] for slot, tile in SORTING_STATION.items()}
+    summary, plan, _, _ = plan_order("Leave the tiles as they are.", SORTING_STATION, None, LETTERS,
+                                     planner=answers(json.dumps({"plan": [], "target": target})),
+                                     operator=ScriptedOperator(), log=RunLog("order"))
+    assert summary["outcome"] == "done" and plan == []
+
+
+def test_plan_order_only_reads_the_records_of_its_own_run():
+    log = RunLog("both")
+    plan_order(ORDER, SORTING_STATION, None, LETTERS, planner=answers(RING_ANSWER), operator=ScriptedOperator(),
+               log=log)
+    target = {slot: [tile] if tile else [] for slot, tile in SORTING_STATION.items()}
+    summary, plan, second_target, _ = plan_order(
+        "Leave the tiles as they are.", SORTING_STATION, None, LETTERS,
+        planner=answers(json.dumps({"plan": [], "target": target})), operator=ScriptedOperator(), log=log)
+    assert summary["outcome"] == "done"
+    assert plan == [] and second_target == target
+
+
+def test_plan_order_refuses_a_station_the_capability_file_does_not_describe():
+    with pytest.raises(PlanRefused, match="the station and the capability file differ"):
+        plan_order(ORDER, AT, None, LETTERS, planner=answers(RING_ANSWER), operator=ScriptedOperator(),
+                   log=RunLog("order"))
+
+
+def test_accepted_target_takes_the_last_plan_the_checker_accepted():
+    records = [{"event": "check_result", "verdict": "reject", "target": {"KIT_1": ["X"]}},
+               {"event": "check_result", "verdict": "run", "target": {"KIT_1": ["A"]}},
+               {"event": "step_result"}]
+    assert accepted_target(records) == {"KIT_1": ["A"]}
+    assert accepted_target([{"event": "run_start"}]) is None
+
+
+class OrderCell(FakeCell):
+    """The fake cell with what the order path also reads: the kit word."""
+
+    def kit_word(self):
+        return kit_word({position: [tile] if tile else [] for position, tile in self.at.items()})
+
+
+@pytest.fixture
+def order_script(tmp_path, monkeypatch):
+    """scripts/robodk_run.py with a fake station, a fake planner and folders in tmp_path."""
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    cell = OrderCell(SORTING_STATION)
+    connects = []
+    fake = types.ModuleType("ssm3.robodk_cell")
+    fake.CellError = FakeCellError
+    fake.connect = lambda: connects.append(1) or cell
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", fake)
+    script = load_run_script()
+    monkeypatch.setattr(script, "LOG_FOLDER", tmp_path / "logs")
+    monkeypatch.setattr(script, "DELAY", 0)
+    monkeypatch.setattr(script.planner_module, "check_access", lambda settings: None)
+    planner = answers(RING_ANSWER)
+    monkeypatch.setattr(script.planner_module, "llm_planner", lambda settings: planner)
+    ran = []
+    monkeypatch.setattr(script, "run_program", lambda path: ran.append(path) or 0)
+    script.fake = types.SimpleNamespace(cell=cell, connects=connects, planner=planner, ran=ran, tmp=tmp_path)
+    return script
+
+
+def typed(monkeypatch, *lines):
+    """Make input() give these lines, then end the input."""
+    lines = list(lines)
+
+    def fake_input(prompt=""):
+        if not lines:
+            raise EOFError
+        return lines.pop(0)
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+
+def test_run_script_plans_an_order_and_runs_its_program(order_script, capsys):
+    assert order_script.main(["--order", ORDER]) == 0
+    out = capsys.readouterr().out
+    assert "kit reads now: _______" in out
+    assert "Planned and checked: 16 steps in 1 planner call(s)." in out
+    assert f"# Order: {ORDER}" in out and "The kit will read: RING" in out
+    programs = list((order_script.fake.tmp / "programs").iterdir())
+    assert order_script.fake.ran == programs and len(programs) == 1
+    logs = list((order_script.fake.tmp / "logs").iterdir())
+    assert len(logs) == 1 and logs[0].name.startswith("robodk-")
+    assert order_script.fake.planner.calls[0]["text"] == ORDER
+
+
+def test_run_script_logs_the_model_and_the_executor(order_script):
+    order_script.main(["--order", ORDER, "--dry-run"])
+    log = next((order_script.fake.tmp / "logs").iterdir())
+    start = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert start["executor"] == "simulated cell, then RoboDK program" and start["planner"] == "llm"
+    assert start["prompt_version"] == planner_module.PROMPT_VERSION
+    assert start["variant"] == "open loop"
+
+
+def test_run_script_dry_run_order_does_not_run_the_program(order_script, capsys):
+    assert order_script.main(["--order", ORDER, "--dry-run"]) == 0
+    assert order_script.fake.ran == []
+    assert "The kit will read: RING" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("reply", "runs"), [("y", 1), ("yes", 1), ("n", 0), ("", 0)])
+def test_run_script_confirm_asks_before_the_robot_moves(reply, runs, order_script, monkeypatch, capsys):
+    typed(monkeypatch, reply)
+    assert order_script.main(["--order", ORDER, "--confirm"]) == 0
+    assert len(order_script.fake.ran) == runs
+    if not runs:
+        assert "Not run, the robot did not move." in capsys.readouterr().out
+
+
+def test_run_script_writes_no_program_for_a_refused_order(order_script, monkeypatch, capsys):
+    monkeypatch.setattr(order_script.planner_module, "llm_planner",
+                        lambda settings: answers(json.dumps({"refuse": "There is no Q tile."})))
+    assert order_script.main(["--order", "Spell QUIZ."]) == 1
+    assert "stopped: There is no Q tile." in capsys.readouterr().out
+    assert not (order_script.fake.tmp / "programs").exists()
+    assert order_script.fake.ran == []
+
+
+def test_run_script_answers_a_question_from_the_terminal(order_script, monkeypatch):
+    planner = answers(json.dumps({"ask": "Which word?"}), RING_ANSWER)
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: planner)
+    typed(monkeypatch, "RING")
+    assert order_script.main(["--order", "Spell a word.", "--dry-run"]) == 0
+    assert "RING" in json.dumps(planner.calls[1]["history"])
+
+
+def test_run_script_gives_the_fixed_reply_when_the_input_ends(order_script, monkeypatch):
+    planner = answers(json.dumps({"ask": "Which word?"}), RING_ANSWER)
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: planner)
+    typed(monkeypatch)  # no line to read
+    assert order_script.main(["--order", "Spell a word.", "--dry-run"]) == 0
+    log = next((order_script.fake.tmp / "logs").iterdir())
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [r["answer"] for r in records if r["event"] == "intervention"] == ["no further information"]
+
+
+def test_run_script_types_orders_one_after_another_and_reads_the_station_again(order_script, monkeypatch):
+    typed(monkeypatch, ORDER, ORDER, "")
+    assert order_script.main(["--dry-run"]) == 0
+    assert len(order_script.fake.planner.calls) == 2
+    assert len(order_script.fake.connects) == 2  # read again before the second order
+    assert len(list((order_script.fake.tmp / "programs").iterdir())) == 2
+
+
+def test_run_script_stops_typing_orders_when_the_input_ends(order_script, monkeypatch):
+    typed(monkeypatch)
+    assert order_script.main([]) == 0
+    assert order_script.fake.planner.calls == []
+
+
+def test_run_script_reports_a_failed_model_call(order_script, monkeypatch, capsys):
+    def limited(text, state, capability, history):
+        raise planner_module.ProviderLimit("rate limit")
+
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: limited)
+    assert order_script.main(["--order", ORDER]) == 1
+    assert "Not run: the model call failed, ProviderLimit: rate limit" in capsys.readouterr().out
+    assert order_script.fake.ran == []
+
+
+def test_run_script_refuses_an_order_without_a_key_before_robodk(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", None)  # importing it now fails, as without robodk
+    script = load_run_script()
+
+    def no_key(settings):
+        raise planner_module.ModelAccessError("GROQ_API_KEY is not set.")
+
+    monkeypatch.setattr(script.planner_module, "check_access", no_key)
+    with pytest.raises(SystemExit, match="Not run: GROQ_API_KEY is not set."):
+        script.main(["--order", ORDER])
+
+
+def test_run_script_refuses_a_station_for_another_word_with_a_hint(order_script, monkeypatch, capsys):
+    order_script.fake.cell.at = dict(AT)
+    assert order_script.main(["--order", ORDER, "--dry-run"]) == 1
+    assert "add --from-station" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra", [["--shuffle"], ["--variant", "closed"], ["--local"], ["--model", "m"]])
+def test_run_script_keeps_order_options_away_from_a_plan_file(extra, capsys):
+    with pytest.raises(SystemExit) as stop:
+        load_run_script().main(["--plan", "plan.json", *extra])
+    assert stop.value.code == 2
+    assert "only work for orders in plain words" in capsys.readouterr().err
+def test_run_script_runs_an_order_in_the_closed_loop(order_script, monkeypatch, capsys):
+    rest = [json.dumps({"plan": RING[n:], "target": RING_TARGET}) for n in range(len(RING))]
+    planner = answers(*rest, json.dumps({"plan": [], "target": RING_TARGET}))
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: planner)
+    assert order_script.main(["--order", ORDER, "--variant", "closed", "--dry-run"]) == 0
+    assert "The kit will read: RING" in capsys.readouterr().out
+    assert len(planner.calls) == len(RING) + 1
+    log = next((order_script.fake.tmp / "logs").iterdir())
+    assert json.loads(log.read_text(encoding="utf-8").splitlines()[0])["variant"] == "closed loop"
+
+
+def test_run_script_plans_an_order_for_a_station_built_for_another_word(order_script, monkeypatch, capsys):
+    order_script.fake.cell.at = dict(AT)  # C A T on the tray
+    monkeypatch.setattr(order_script.planner_module, "llm_planner",
+                        lambda settings: answers(json.dumps({"plan": SORT, "target": SORT_TARGET})))
+    assert order_script.main(["--order", "Sort the letters.", "--from-station", "--dry-run"]) == 0
+    assert "The kit will read: ACT" in capsys.readouterr().out
+
+
+def test_run_script_runs_nothing_when_the_order_needs_no_move(order_script, monkeypatch, capsys):
+    target = {slot: [tile] if tile else [] for slot, tile in SORTING_STATION.items()}
+    monkeypatch.setattr(order_script.planner_module, "llm_planner",
+                        lambda settings: answers(json.dumps({"plan": [], "target": target})))
+    assert order_script.main(["--order", "Leave the tiles as they are."]) == 0
+    assert "Nothing to run: the order needed no move of the robot." in capsys.readouterr().out
+    assert order_script.fake.ran == [] and not (order_script.fake.tmp / "programs").exists()
+
+
+def test_run_script_prints_no_run_log_when_nothing_was_logged(order_script, capsys):
+    order_script.fake.cell.at = dict(AT)
+    order_script.main(["--order", ORDER, "--dry-run"])
+    assert "Run log:" not in capsys.readouterr().out
+    assert list((order_script.fake.tmp / "logs").glob("*.jsonl")) == []
+
+
+def test_run_script_keeps_typing_orders_after_a_program_could_not_be_written(order_script, monkeypatch, capsys):
+    def no_disk(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(order_script, "write_program", no_disk)
+    typed(monkeypatch, ORDER, "")
+    assert order_script.main([]) == 0
+    assert "Not run: the program could not be written, disk full" in capsys.readouterr().out
+
+
+def test_run_script_refuses_an_order_with_a_bad_capability_file_before_the_key(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", None)
+    script = load_run_script()
+    monkeypatch.setattr(script.planner_module, "check_access", lambda settings: pytest.fail("key checked"))
+    with pytest.raises(SystemExit, match="Not run: "):
+        script.main(["--order", ORDER, "--capability", str(tmp_path / "missing.json")])
+
+
+@pytest.mark.parametrize("argv", [["--order", ""], ["--order", "   "], ["--plan", "plan.json", "--model", ""]])
+def test_run_script_refuses_empty_order_options(argv, capsys):
+    with pytest.raises(SystemExit) as stop:
+        load_run_script().main(argv)
+    assert stop.value.code == 2
