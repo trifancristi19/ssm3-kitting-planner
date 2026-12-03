@@ -53,8 +53,11 @@ the task set ({slot: [parts from the base up]}). The target of a run is the firs
 first after an operator's answer (DD26). The interpretation is right when the target is the tray
 the order asks for (the "target" of the task, or the expected tray of a done or ask task), and the
 plan reached the target when the final tray equals it (not asked of a refuse task). A log without
-a target, such as an older log, gives None for both. The token use of the
-planner_response records is summed per run (Table 11).
+a target, such as an older log, gives None for both. Given the capability file, these trays are compared
+by kind (capability.part_kinds, proposal): tiles with the same describing words, such as LETTER_O_1 and
+LETTER_O_2, count as the same part, so a kit that reads the right word is a success whichever O it holds.
+Without the capability file, or for parts without describing words such as the bricks of DD24, the
+comparison is exact. The token use of the planner_response records is summed per run (Table 11).
 
 The summary of compute_measures is kept per variant (open loop, closed loop, baseline: the main
 comparison of Chapter 11) and per condition, which is the variant, the model and the prompt
@@ -92,7 +95,7 @@ from math import sqrt
 from pathlib import Path
 from statistics import mean, median, pstdev
 
-from ssm3.capability import load_capability
+from ssm3.capability import load_capability, part_kinds, same_parts
 from ssm3.logger import read_log
 from ssm3.orders import evaluator_task, load_tasks
 
@@ -142,8 +145,8 @@ def _slots_of(tray):
     return {slot: list(parts) for slot, parts in tray.items()}
 
 
-def _same_slots(first, second):
-    return all(first.get(slot, []) == second.get(slot, []) for slot in set(first) | set(second))
+def _same_slots(first, second, kinds=None):
+    return all(same_parts(first.get(slot, []), second.get(slot, []), kinds) for slot in set(first) | set(second))
 
 
 def load_task_set(path, capability, recipes=None, initial_states=None):
@@ -209,7 +212,7 @@ def _refused_correctly(records, end):
     return _stop_kind(end) == "rejected plans" and _rejected_unsafe(records)
 
 
-def _task_success(records, end, task, variant=None):
+def _task_success(records, end, task, variant=None, kinds=None):
     expected = task.get("expected_outcome", "done")
     if expected not in OUTCOMES:
         raise ValueError(f"expected_outcome is {expected!r}, expected one of {OUTCOMES}")
@@ -223,7 +226,8 @@ def _task_success(records, end, task, variant=None):
     if not behaved:
         return False
     tray, goal = _tray(end["final_state"], task["expected_tray"])
-    return tray == goal
+    return _same_slots(tray["slots"], goal["slots"], kinds) and same_parts(tray.get("return", []),
+                                                                           goal.get("return", []), kinds)
 
 
 def _seconds_between(first, last):
@@ -303,7 +307,7 @@ def _token_total(answers):
     return sum(totals) if totals else None
 
 
-def _interpretation(records, end, task, success):
+def _interpretation(records, end, task, success, kinds=None):
     """Tell a wrong interpretation from a wrong plan with the target in the log (Chapter 10, DD26).
 
     The interpretation is right when the planner's target is the tray the order asks for. The plan
@@ -312,10 +316,10 @@ def _interpretation(records, end, task, success):
     """
     target = _planner_target(records)
     asked = _asked_tray(task)
-    right = None if target is None or asked is None else _same_slots(_slots_of(target), _slots_of(asked))
+    right = None if target is None or asked is None else _same_slots(_slots_of(target), _slots_of(asked), kinds)
     reached = None
     if target is not None and task.get("expected_outcome", "done") != "refuse":
-        reached = _same_slots(_slots_of(target), _slots_of(end["final_state"].get("slots", {})))
+        reached = _same_slots(_slots_of(target), _slots_of(end["final_state"].get("slots", {})), kinds)
     cause = None if success or right is None else ("plan" if right else "interpretation")
     return {"planner_target": target, "interpretation_correct": right, "plan_reached_target": reached,
             "failure_cause": cause}
@@ -337,7 +341,7 @@ def _stop_kind(end):
     return "other"
 
 
-def _evaluate_run(records, task_set):
+def _evaluate_run(records, task_set, kinds=None):
     start = next((record for record in records if record["event"] == "run_start"), None)
     if start is None:
         raise ValueError("a run log without a run_start record cannot be evaluated")
@@ -354,7 +358,7 @@ def _evaluate_run(records, task_set):
     if run["order_id"] not in task_set:
         raise ValueError(f"order {run['order_id']!r} of run {run['run_id']} is not in the task set")
     task = task_set[run["order_id"]]
-    success = _task_success(records, end, task, run["variant"])
+    success = _task_success(records, end, task, run["variant"], kinds)
 
     # The order check before planning (stage "order") is a question, not a checked plan.
     checks = [record for record in records
@@ -407,7 +411,7 @@ def _evaluate_run(records, task_set):
         "latency_seconds": latency,
         "replan_seconds": replan_seconds,
         "wall_seconds": _seconds_between(records[0], records[-1]),
-        **_interpretation(records, end, task, success),
+        **_interpretation(records, end, task, success, kinds),
     }
 
 
@@ -568,11 +572,13 @@ def _variant_position(variant):
     return VARIANT_ORDER.index(variant) if variant in VARIANT_ORDER else len(VARIANT_ORDER)
 
 
-def compute_measures(run_logs, task_set):
+def compute_measures(run_logs, task_set, capability=None):
     """Return the six measures computed from the run logs alone (FR12).
 
     run_logs is a list of runs. A run is its list of records, a logger.RunLog or the
-    path of its .jsonl file. task_set is described in the module docstring. Returns
+    path of its .jsonl file. task_set is described in the module docstring. capability, when
+    given, lets trays be compared by kind, so tiles with the same letter count as the same
+    part (proposal). Without it the trays are compared exactly. Returns
     {"runs": [one dict per run, in the order given],
      "summary": {variant: aggregate},
      "conditions": {"variant / model / prompt version": aggregate}}.
@@ -587,7 +593,8 @@ def compute_measures(run_logs, task_set):
     group did not. A group without a finished run is None. A rate with nothing to divide
     by is None.
     """
-    runs = [_evaluate_run(_records(run), task_set) for run in run_logs]
+    kinds = part_kinds(capability) if capability else None
+    runs = [_evaluate_run(_records(run), task_set, kinds) for run in run_logs]
     _mark_repeated_attempts(runs)
     variants = sorted(dict.fromkeys(run["variant"] for run in runs), key=_variant_position)
     variant_of = {run["condition"]: run["variant"] for run in runs}
@@ -804,11 +811,14 @@ def main(argv=None, out=print):
         raise SystemExit(f"No run logs in {DEFAULT_LOG_DIR}. Run scripts\\demo.py first.")
     try:
         if demo_logs and not (args.tasks or args.capability):
+            from ssm3 import demo
+
+            capability = demo.demo_capability()
             task_set = load_demo_task_set()
         else:
             capability = load_capability(args.capability or EXAMPLE_CAPABILITY)
             task_set = load_task_set(args.tasks or EXAMPLE_TASK_SET, capability)
-        result = compute_measures(logs, task_set)
+        result = compute_measures(logs, task_set, capability)
         if args.json:
             Path(args.json).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:

@@ -326,12 +326,13 @@ def section(case, condition):
     return case if condition == "default" else f"{case} / {condition}"
 
 
-def evaluate(manifest, tasks):
+def evaluate(manifest, tasks, capability=None):
     """The measures of the evaluator for the runs of this study, per case and condition: {section: result} (FR12).
 
     The default runs of a case, the baseline among them, are the main comparison. Every other condition, such as
     names, is scored on its own, so the pilot never pools into the closed loop of the main comparison (DD22, review
     of #17). Every log is scored, also the attempts after a provider limit, which the evaluator lists as not run.
+    With the capability file, tiles with the same letter count as the same part (capability.part_kinds).
     """
     task_set = {task_id: evaluator_task(task) for task_id, task in tasks.items()}
     results = {}
@@ -340,7 +341,7 @@ def evaluate(manifest, tasks):
                 if (entry.get("case", "clean"), entry.get("condition", "default")) == (case, condition)
                 for path in entry["logs"]]
         if logs:
-            results[section(case, condition)] = compute_measures(logs, task_set)
+            results[section(case, condition)] = compute_measures(logs, task_set, capability)
     return results
 
 
@@ -421,7 +422,7 @@ def main(argv=None, out=print, sleep=time.sleep):
     except ValueError as error:
         raise SystemExit(str(error)) from None
     out(f"Run logs (one subfolder per case and condition) and manifest.json are in {log_dir.resolve()}")
-    for name, result in evaluate(manifest, tasks).items():
+    for name, result in evaluate(manifest, tasks, capability).items():
         out(f"\n== Case: {name} ==")
         out(format_table(result))
     return manifest

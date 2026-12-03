@@ -152,9 +152,11 @@ def capability_from_station(at, holding=None):
     this only with --from-station, for a station built for another word (ssm3.robodk_cell
     --build). It follows the same proposal of the task sheet of 1 December 2026: the TRAY_
     and KIT_ positions are slots with one level, the tiles are parts, there are no supply
-    bins, and the return position takes no parts (return_capacity 0), because the tray itself is where tiles go back to.
-    Parts map to no bin. The vocabulary is left empty, because this file is only for checking
-    a plan, not for the order check of DD25.
+    bins, and the return position takes no parts (return_capacity 0), because the tray
+    itself is where tiles go back to. Parts map to no bin. The vocabulary gives every tile
+    its letter, as config/capability_letters.json does, so the checker counts two tiles
+    with one letter, such as LETTER_O_1 and LETTER_O_2, as the same part when it compares
+    the kit with the target (capability.part_kinds, proposal).
 
     max_steps lets every tile move twice, for example from the kit to the tray and back
     into the kit, at four steps per move (move_to, pick, move_to, place), plus the move
@@ -170,7 +172,8 @@ def capability_from_station(at, holding=None):
         "parts": {tile: None for tile in tiles},
         "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0,
                    "max_steps": 2 * 4 * len(tiles) + 1},
-        "vocabulary": {"nouns": ["letter", "tile", "piece"], "parts": {}},
+        "vocabulary": {"nouns": ["letter", "tile", "piece"],
+                       "parts": {tile: [_letter(tile).lower()] for tile in tiles if "_" in tile and _letter(tile)}},
     }
 
 
