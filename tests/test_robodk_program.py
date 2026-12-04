@@ -804,13 +804,63 @@ def test_run_script_stops_typing_orders_when_the_input_ends(order_script, monkey
 
 
 def test_run_script_reports_a_failed_model_call(order_script, monkeypatch, capsys):
-    def limited(text, state, capability, history):
-        raise planner_module.ProviderLimit("rate limit")
+    def refused(text, state, capability, history):
+        raise planner_module.ModelAccessError("the key was refused")
 
-    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: limited)
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: refused)
     assert order_script.main(["--order", ORDER]) == 1
-    assert "Not run: the model call failed, ProviderLimit: rate limit" in capsys.readouterr().out
+    assert "Not run: the model call failed, ModelAccessError: the key was refused" in capsys.readouterr().out
     assert order_script.fake.ran == []
+
+
+RAW_LIMIT = 'Error code: 429 - {"error": {"message": "Rate limit reached for model"}}'
+
+
+def limited_once(retry_after=None):
+    """A fake planner that hits a provider limit on its first call and plans RING after that."""
+    calls = []
+
+    def planner(text, state, capability, history):
+        calls.append(text)
+        if len(calls) == 1:
+            raise planner_module.ProviderLimit(RAW_LIMIT, retry_after=retry_after)
+        return RING_ANSWER
+
+    return planner
+
+
+def test_run_script_shows_a_short_line_after_a_provider_limit_and_takes_the_next_order(order_script, monkeypatch,
+                                                                                        capsys):
+    planner = limited_once()
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: planner)
+    typed(monkeypatch, ORDER, ORDER, "")
+    assert order_script.main([]) == 0
+    out = capsys.readouterr().out
+    assert ("Not run: Groq did not answer (a limit, a server error or no connection), the details are in the run "
+            "log. Wait a minute and type the order again. The robot did not move.") in out
+    assert "429" not in out
+    assert len(order_script.fake.ran) == 1  # the second order ran
+    first_log = sorted((order_script.fake.tmp / "logs").iterdir())[0]
+    assert "429" in first_log.read_text(encoding="utf-8")  # the details stay in the run log
+
+
+def test_run_script_names_the_wait_groq_asked_for(order_script, monkeypatch, capsys):
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: limited_once(retry_after=45))
+    assert order_script.main(["--order", ORDER]) == 1
+    assert "Wait 45 seconds and type the order again." in capsys.readouterr().out
+    assert order_script.fake.ran == []
+
+
+def test_run_script_keeps_the_ollama_hint_for_a_local_model(order_script, monkeypatch, capsys):
+    def unreachable(text, state, capability, history):
+        raise planner_module.ProviderLimit("could not reach ollama: refused. Is Ollama running, and is the model "
+                                           "pulled? Run: ollama pull x")
+
+    monkeypatch.setattr(order_script.planner_module, "llm_planner", lambda settings: unreachable)
+    assert order_script.main(["--order", ORDER, "--local"]) == 1
+    out = capsys.readouterr().out
+    assert "Not run: the model call failed, ProviderLimit: could not reach ollama" in out and "ollama pull x" in out
+    assert "did not answer" not in out
 
 
 def test_run_script_refuses_an_order_without_a_key_before_robodk(monkeypatch):

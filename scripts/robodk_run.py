@@ -167,6 +167,17 @@ def run_one_order(text, number, cell, capability, planner, settings, args):
         hint = "" if args.from_station else " (for a station built for another word, add --from-station)"
         print(f"Not run: {error}{hint}")
         return 1
+    except planner_module.ProviderLimit as error:
+        if settings["provider"] != "groq":
+            # A local model has no limit: this is Ollama not running, and the message says what to do.
+            print(f"Not run: the model call failed, ProviderLimit: {error}")
+            return 1
+        # A limit, a server error or no connection. The raw answer is in the run log (provider_limit), and the
+        # terminal shows a short line, because it is read during the client demo (proposal).
+        wait = f"{error.retry_after:g} seconds" if error.retry_after else "a minute"
+        print(f"Not run: Groq did not answer (a limit, a server error or no connection), the details are in the "
+              f"run log. Wait {wait} and type the order again. The robot did not move.")
+        return 1
     except planner_module.ModelError as error:
         print(f"Not run: the model call failed, {type(error).__name__}: {error}")
         return 1
