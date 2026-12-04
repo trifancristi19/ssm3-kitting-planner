@@ -107,42 +107,49 @@ def plan_from_recipe(kit_id, state, capability, protected=(), recipes=None, orde
     return plan_from_layout(order, state, capability)
 
 
-def plan_from_order(order, state, capability, recipes=None, words=None):
-    """Plan a structured order of DD23: its kit's recipe or word when it has a kit_id, else its target.
+def order_target(order, state, capability, recipes=None, words=None):
+    """The full target tray of a structured order of DD23: its kit's recipe or word, else its own target.
 
     A kit_id is looked up in the recipe table first and in the word table next. With a
     recipe, a target in the same order must be the same tray. With a word, the target
     may be left out, and then word_target works it out from the tray in state, or it
     must spell the word in the kit (word_problem), because where the other tiles stand
-    on the tray depends on the start. A kit_id in neither table, a target that does not
-    agree, or an order with neither a kit_id nor a target raises ValueError (DD23).
+    on the tray depends on the start. plan_from_order and the runner's baseline both
+    use this, so the plan and the target the checker gets are always the same tray. A
+    kit_id in neither table, a target that does not agree, or an order with neither a
+    kit_id nor a target raises ValueError (DD23).
     """
     kit_id = order.get("kit_id") or ""
     target = order.get("target") or {}
     order_id = order.get("order_id")
-    if kit_id:
-        recipes = load_recipes() if recipes is None else recipes
-        if kit_id in recipes:
-            layout = recipe(kit_id, recipes)
-            if target and target != layout:
-                wrong = sorted(slot for slot in set(layout) | set(target) if target.get(slot) != layout.get(slot))
-                raise ValueError(f"Order {order_id}: the target is not the recipe of {kit_id} "
-                                 f"in {', '.join(wrong) or 'its slots'}")
-            target = layout
-        else:
-            words = load_words() if words is None else words
-            if kit_id not in words:
-                raise ValueError(f"Order {order_id}: {kit_id!r} is neither a kit in the recipe table "
-                                 "nor a word in the word table")
-            if target:
-                problem = word_problem(target, kit_id, capability, words)
-                if problem:
-                    raise ValueError(f"Order {order_id}: {problem}")
-            else:
-                target = word_target(kit_id, state, capability, words)
-    elif not target:
-        raise ValueError(f"Order {order_id}: a structured order needs a kit_id or a target (DD23)")
-    structured = {"order_id": order_id, "target": target, "protected": list(order.get("protected", ()))}
+    if not kit_id:
+        if not target:
+            raise ValueError(f"Order {order_id}: a structured order needs a kit_id or a target (DD23)")
+        return target
+    recipes = load_recipes() if recipes is None else recipes
+    if kit_id in recipes:
+        layout = recipe(kit_id, recipes)
+        if target and target != layout:
+            wrong = sorted(slot for slot in set(layout) | set(target) if target.get(slot) != layout.get(slot))
+            raise ValueError(f"Order {order_id}: the target is not the recipe of {kit_id} "
+                             f"in {', '.join(wrong) or 'its slots'}")
+        return layout
+    words = load_words() if words is None else words
+    if kit_id not in words:
+        raise ValueError(f"Order {order_id}: {kit_id!r} is neither a kit in the recipe table "
+                         "nor a word in the word table")
+    if not target:
+        return word_target(kit_id, state, capability, words)
+    problem = word_problem(target, kit_id, capability, words)
+    if problem:
+        raise ValueError(f"Order {order_id}: {problem}")
+    return target
+
+
+def plan_from_order(order, state, capability, recipes=None, words=None):
+    """Plan a structured order of DD23: the layout comparison towards order_target. Returns {"plan": [...]}."""
+    target = order_target(order, state, capability, recipes, words)
+    structured = {"order_id": order.get("order_id"), "target": target, "protected": list(order.get("protected", ()))}
     return plan_from_layout(structured, state, capability)
 
 
@@ -281,8 +288,10 @@ def _plan_in_place(order, state, capability):
     Every tile is already in the cell and stays in it, so the target must hold the same
     tiles, counted by kind. A tile moves from where it is straight to a position that
     wants its kind. When every open position holds a wrong tile, one of them first moves
-    to a free position, which breaks the cycle. A protected position is never touched.
-    Only one level per slot is supported.
+    to a free position, which breaks the cycle. A protected position is never touched,
+    so when the target changes one, or needs the tile it holds, the plan stops short of
+    the target. That is safe: the checker rejects such a plan against the target
+    (RULE_OVERRIDE). Only one level per slot is supported.
     """
     positions = capability["positions"]
     levels = level_names(capability)
