@@ -20,9 +20,14 @@ camera, as asked on 23 November 2026). They stay in the program as comment lines
 so the program still shows every step of the plan. A letter position holds one
 tile, so place only accepts the base level.
 
-This module never imports robodk and never calls a model, so the tests and CI can
-use all of it. The letter cell is not in the Design Document yet (DD9 and FR14 make
-RoboDK a Could item), so every choice here is a proposal.
+plan_order lets an order in plain words reach the station: the order goes through the
+same loop as every other run (planner, checker and simulated cell, Chapter 9), started
+in the state the station holds, and the steps that ran become the program.
+
+This module never imports robodk and never calls a model itself (plan_order gets the
+planner from its caller), so the tests and CI can use all of it. The letter cell is not
+in the Design Document yet (DD9 and FR14 make RoboDK a Could item), so every choice here
+is a proposal.
 """
 
 import re
@@ -35,6 +40,7 @@ from ssm3 import functions
 from ssm3.cell import SimulatedCell
 from ssm3.checker import check
 from ssm3.logger import read_log
+from ssm3.orchestrator import run_order
 
 # Part and position names that may go into a program. Anything else is refused, so a
 # name can never close a string and add code to the program.
@@ -156,7 +162,9 @@ def capability_from_station(at, holding=None):
     itself is where tiles go back to. Parts map to no bin. The vocabulary gives every tile
     its letter, as config/capability_letters.json does, so the checker counts two tiles
     with one letter, such as LETTER_O_1 and LETTER_O_2, as the same part when it compares
-    the kit with the target (capability.part_kinds, proposal).
+    the kit with the target (capability.part_kinds, proposal). The order check of DD25
+    reads the same words, so an order typed for such a station (robodk_run.py --order
+    --from-station) is checked for its letters too.
 
     max_steps lets every tile move twice, for example from the kit to the tray and back
     into the kit, at four steps per move (move_to, pick, move_to, place), plus the move
@@ -216,6 +224,41 @@ def final_state(plan, state, capability):
         if step["function"] != "locate":
             getattr(functions, step["function"])(cell, **step["args"])
     return cell.state()
+
+
+def accepted_target(records):
+    """The target of the last plan the checker accepted in a run log, or None (DD26)."""
+    targets = [record.get("target") for record in records
+               if record["event"] == "check_result" and record.get("verdict") == "run"]
+    return targets[-1] if targets else None
+
+
+def plan_order(text, at, holding, capability, *, planner, operator, log, variant="open loop", protected=(),
+               order_id=None, info=None):
+    """Plan an order in plain words on a copy of the station. Nothing moves in RoboDK.
+
+    The order runs through run_order like every other run (Chapter 9): the planner, the
+    checker and the simulated cell, which starts in the state the station holds (at and
+    holding as for state_from_station). A question goes to the operator. Returns
+    (summary, plan, target, state): the run summary, the steps that ran with success in
+    the simulated cell, the target of the last accepted plan (or None) and the station
+    state the plan is for. plan is None when the run did not end "done", and an empty
+    list when the order needed no move. Only the records this call adds to log count, so
+    a log may hold earlier runs. The closed loop runs the first step of each plan,
+    so the steps that ran are the plan for the robot in both variants, as in plan_from_log.
+    write_program checks that plan again before the robot moves (DD5).
+    """
+    state = state_from_station(at, holding, capability)
+    order = {"order_id": order_id, "text": text}
+    start = len(log.records)
+    summary = run_order(order, variant, planner=planner, cell=SimulatedCell(capability, state), operator=operator,
+                        log=log, protected=protected, info={"initial_state": state, **(info or {})})
+    if summary["outcome"] != "done":
+        return summary, None, None, state
+    records = log.records[start:]
+    plan = [{"function": record["function"], "args": record["args"]}
+            for record in records if record["event"] == "step_result" and record["status"] == "success"]
+    return summary, plan, accepted_target(records), state
 
 
 def call_problem(function, piece, position, at, holding):

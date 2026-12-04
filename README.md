@@ -35,7 +35,7 @@ src/ssm3/                        the system, one module per component (Design Do
   cell3d.js                      3D view of the cell and the pose of the arm, used by the replay and chat pages
   vendor/three.min.js            three.js 0.147.0 (MIT licence, vendor/three.LICENSE), for the 3D view
   chat.py, chat_server.py        chat mode: typed orders on a local web page (chat_page.html)
-  robodk_program.py              RoboDK letter cell: a checked plan written as a Python program (no robodk import)
+  robodk_program.py              RoboDK letter cell: an order planned on the station, a checked plan written as a program
   robodk_cell.py                 RoboDK letter cell: the robot side, which checks every call before the robot moves
 robodk/                          RoboDK station of the letter cell (Letter_Sort_M0609.rdk), programs/ for written programs
 scripts/                         demo.py, view.py, chat.py, evaluate.py, run_study.py and robodk_run.py, which run from a fresh clone
@@ -152,17 +152,19 @@ The default local model is `qwen3:8b` (5.2 GB). `--model` picks any other model 
 
 ### RoboDK letter cell
 
-After the meeting of 23 November 2026 the clients asked for generated Python programs that run in RoboDK with preset positions, sorting letter tiles. `robodk/Letter_Sort_M0609.rdk` holds the Doosan M0609 with the OnRobot 2FG7, letter tiles on TRAY_1 to TRAY_7 and an empty kit KIT_1 to KIT_7. `scripts/robodk_run.py` reads which tile stands where in the open station, checks a plan with the checker, writes it as a plain list of `cell.pick` and `cell.place` calls in `robodk/programs/`, shows the program and runs it. The program checks every call against the station again before the robot moves. Nothing here calls a language model.
+After the meeting of 23 November 2026 the clients asked for generated Python programs that run in RoboDK with preset positions, sorting letter tiles. `robodk/Letter_Sort_M0609.rdk` holds the Doosan M0609 with the OnRobot 2FG7, letter tiles on TRAY_1 to TRAY_7 and an empty kit KIT_1 to KIT_7. `scripts/robodk_run.py` reads which tile stands where in the open station, plans an order typed in plain words (or takes a plan file), checks the plan with the checker, writes it as a plain list of `cell.pick` and `cell.place` calls in `robodk/programs/`, shows the program and runs it. The program checks every call against the station again before the robot moves.
 
 Install RoboDK and the robodk package once (`pip install -r requirements-robodk.txt`, for the Python that runs RoboDK scripts), open the station in RoboDK and run:
 
 ```
+python scripts\robodk_run.py --order "Spell the word RING in the kit."
+python scripts\robodk_run.py --confirm
 python scripts\robodk_run.py --plan plan.json
 python scripts\robodk_run.py --log demo_logs\<run>.jsonl --dry-run
 cd src; python -m ssm3.robodk_cell --shuffle
 ```
 
-A plan file is a list of steps or a planner answer with `plan` (Chapter 6). `--log` repeats the steps that ran in a run of the simulated cell (a run with an injected drop or move failure is refused, because the failure moved a tile outside the plan), `--dry-run` only writes and shows the program, and `--shuffle` puts the tiles back in the tray in a random order. The plan is checked against `config/capability_letters.json` (proposal), or the file given with `--capability`. For a station built for another word (`cd src; python -m ssm3.robodk_cell --build --source path\to\station.rdk --word KITS`), `--from-station` reads the capability from the station instead. Not working yet: writing a Doosan robot program through RoboDK's post processor. The tests and CI never import `robodk`.
+An order goes to the planner (the real model on Groq, or `--local` for Ollama) through the same loop as every other run, with the checker and the simulated cell started in the state the station holds, and a question is asked in the terminal. Only an order that ends done becomes a program, and the checker checks its steps once more. Without `--order` you type orders one after another (an empty line stops), and each starts from the station as the last program left it. The open loop is the default, because it calls the model once per order when nothing goes wrong (`--variant closed` for the closed loop), and every order uses the Groq free-tier limit. `--confirm` asks before the robot moves, `--shuffle` first puts the tiles back in the tray in a random order, and the run log goes to `demo_logs/`. A plan file, which needs no model, is a list of steps or a planner answer with `plan` (Chapter 6). `--log` repeats the steps that ran in a run of the simulated cell (a run with an injected drop or move failure is refused, because the failure moved a tile outside the plan) and `--dry-run` only writes and shows the program. The plan is checked against `config/capability_letters.json` (proposal), or the file given with `--capability`. For a station built for another word (`cd src; python -m ssm3.robodk_cell --build --source path\to\station.rdk --word KITS`), `--from-station` reads the capability from the station instead. Not working yet: writing a Doosan robot program through RoboDK's post processor. The tests and CI never import `robodk`.
 
 ## API keys
 
