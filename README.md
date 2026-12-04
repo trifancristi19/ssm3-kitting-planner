@@ -15,6 +15,7 @@ config/capability_kitting.json   parts and bins of DD24: 2x2 and 2x4 bricks in t
 config/capability_letters.json   the RoboDK letter cell: TRAY_1 to TRAY_7, KIT_1 to KIT_7 and the SORTING tiles
 config/example_tasks.json        example DD23 tasks with operator answers and start states
 config/recipe_table.json         recipe table of the baseline: the layouts of KIT_A, KIT_B and KIT_C (DD24)
+config/word_table.json           word table of the baseline in the letter cell: each word with its tiles from KIT_1 on (proposal)
 config/task_set_kits.json        kit tasks: build every kit, change every kit into every other (DD23, DD24)
 src/ssm3/                        the system, one module per component (Design Document Chapter 4)
   planner.py                     LLM planner, Task A (Chapter 7)
