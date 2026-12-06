@@ -1,0 +1,1077 @@
+{
+  "L-01": {
+    "order_id": "L-01",
+    "kit_id": "",
+    "text": "Spell the word RING in the kit.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_S"
+      ],
+      "TRAY_2": [],
+      "TRAY_3": [
+        "LETTER_O"
+      ],
+      "TRAY_4": [],
+      "TRAY_5": [
+        "LETTER_T"
+      ],
+      "TRAY_6": [],
+      "TRAY_7": [],
+      "KIT_1": [
+        "LETTER_R"
+      ],
+      "KIT_2": [
+        "LETTER_I"
+      ],
+      "KIT_3": [
+        "LETTER_N"
+      ],
+      "KIT_4": [
+        "LETTER_G"
+      ],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [],
+        "TRAY_3": [
+          "LETTER_O"
+        ],
+        "TRAY_4": [],
+        "TRAY_5": [
+          "LETTER_T"
+        ],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_R"
+        ],
+        "KIT_2": [
+          "LETTER_I"
+        ],
+        "KIT_3": [
+          "LETTER_N"
+        ],
+        "KIT_4": [
+          "LETTER_G"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_G"
+        ],
+        "TRAY_3": [
+          "LETTER_O"
+        ],
+        "TRAY_4": [
+          "LETTER_R"
+        ],
+        "TRAY_5": [
+          "LETTER_T"
+        ],
+        "TRAY_6": [
+          "LETTER_N"
+        ],
+        "TRAY_7": [
+          "LETTER_I"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-02": {
+    "order_id": "L-02",
+    "kit_id": "",
+    "text": "Spell the word SORT in the kit.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_G"
+      ],
+      "TRAY_2": [
+        "LETTER_N"
+      ],
+      "TRAY_3": [
+        "LETTER_I"
+      ],
+      "TRAY_4": [],
+      "TRAY_5": [],
+      "TRAY_6": [],
+      "TRAY_7": [],
+      "KIT_1": [
+        "LETTER_S"
+      ],
+      "KIT_2": [
+        "LETTER_O"
+      ],
+      "KIT_3": [
+        "LETTER_R"
+      ],
+      "KIT_4": [
+        "LETTER_T"
+      ],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_G"
+        ],
+        "TRAY_2": [
+          "LETTER_N"
+        ],
+        "TRAY_3": [
+          "LETTER_I"
+        ],
+        "TRAY_4": [],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_S"
+        ],
+        "KIT_2": [
+          "LETTER_O"
+        ],
+        "KIT_3": [
+          "LETTER_R"
+        ],
+        "KIT_4": [
+          "LETTER_T"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_G"
+        ],
+        "TRAY_2": [
+          "LETTER_N"
+        ],
+        "TRAY_3": [
+          "LETTER_I"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_R"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-03": {
+    "order_id": "L-03",
+    "kit_id": "",
+    "text": "Spell the word STING in the kit.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_R"
+      ],
+      "TRAY_2": [
+        "LETTER_O"
+      ],
+      "TRAY_3": [],
+      "TRAY_4": [],
+      "TRAY_5": [],
+      "TRAY_6": [],
+      "TRAY_7": [],
+      "KIT_1": [
+        "LETTER_S"
+      ],
+      "KIT_2": [
+        "LETTER_T"
+      ],
+      "KIT_3": [
+        "LETTER_I"
+      ],
+      "KIT_4": [
+        "LETTER_N"
+      ],
+      "KIT_5": [
+        "LETTER_G"
+      ],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_R"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [],
+        "TRAY_4": [],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_S"
+        ],
+        "KIT_2": [
+          "LETTER_T"
+        ],
+        "KIT_3": [
+          "LETTER_I"
+        ],
+        "KIT_4": [
+          "LETTER_N"
+        ],
+        "KIT_5": [
+          "LETTER_G"
+        ],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_R"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_N"
+        ],
+        "TRAY_4": [
+          "LETTER_G"
+        ],
+        "TRAY_5": [
+          "LETTER_I"
+        ],
+        "TRAY_6": [
+          "LETTER_S"
+        ],
+        "TRAY_7": [
+          "LETTER_T"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-04": {
+    "order_id": "L-04",
+    "kit_id": "",
+    "text": "Sort the letters alphabetically into the kit.",
+    "target": {
+      "TRAY_1": [],
+      "TRAY_2": [],
+      "TRAY_3": [],
+      "TRAY_4": [],
+      "TRAY_5": [],
+      "TRAY_6": [],
+      "TRAY_7": [],
+      "KIT_1": [
+        "LETTER_G"
+      ],
+      "KIT_2": [
+        "LETTER_I"
+      ],
+      "KIT_3": [
+        "LETTER_N"
+      ],
+      "KIT_4": [
+        "LETTER_O"
+      ],
+      "KIT_5": [
+        "LETTER_R"
+      ],
+      "KIT_6": [
+        "LETTER_S"
+      ],
+      "KIT_7": [
+        "LETTER_T"
+      ]
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [],
+        "TRAY_2": [],
+        "TRAY_3": [],
+        "TRAY_4": [],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_G"
+        ],
+        "KIT_2": [
+          "LETTER_I"
+        ],
+        "KIT_3": [
+          "LETTER_N"
+        ],
+        "KIT_4": [
+          "LETTER_O"
+        ],
+        "KIT_5": [
+          "LETTER_R"
+        ],
+        "KIT_6": [
+          "LETTER_S"
+        ],
+        "KIT_7": [
+          "LETTER_T"
+        ]
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_N"
+        ],
+        "TRAY_2": [
+          "LETTER_I"
+        ],
+        "TRAY_3": [
+          "LETTER_R"
+        ],
+        "TRAY_4": [
+          "LETTER_G"
+        ],
+        "TRAY_5": [
+          "LETTER_T"
+        ],
+        "TRAY_6": [
+          "LETTER_S"
+        ],
+        "TRAY_7": [
+          "LETTER_O"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-05": {
+    "order_id": "L-05",
+    "kit_id": "",
+    "text": "Clear the kit. Put the tiles back on the tray in kit order, using the lowest free tray position each time.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_S"
+      ],
+      "TRAY_2": [
+        "LETTER_O"
+      ],
+      "TRAY_3": [
+        "LETTER_T"
+      ],
+      "TRAY_4": [
+        "LETTER_R"
+      ],
+      "TRAY_5": [
+        "LETTER_I"
+      ],
+      "TRAY_6": [
+        "LETTER_N"
+      ],
+      "TRAY_7": [
+        "LETTER_G"
+      ],
+      "KIT_1": [],
+      "KIT_2": [],
+      "KIT_3": [],
+      "KIT_4": [],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_T"
+        ],
+        "TRAY_4": [
+          "LETTER_R"
+        ],
+        "TRAY_5": [
+          "LETTER_I"
+        ],
+        "TRAY_6": [
+          "LETTER_N"
+        ],
+        "TRAY_7": [
+          "LETTER_G"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_T"
+        ],
+        "TRAY_4": [],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_R"
+        ],
+        "KIT_2": [
+          "LETTER_I"
+        ],
+        "KIT_3": [
+          "LETTER_N"
+        ],
+        "KIT_4": [
+          "LETTER_G"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-06": {
+    "order_id": "L-06",
+    "kit_id": "",
+    "text": "Spell the word GRIN in the kit.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_T"
+      ],
+      "TRAY_2": [
+        "LETTER_O"
+      ],
+      "TRAY_3": [
+        "LETTER_S"
+      ],
+      "TRAY_4": [],
+      "TRAY_5": [],
+      "TRAY_6": [],
+      "TRAY_7": [],
+      "KIT_1": [
+        "LETTER_G"
+      ],
+      "KIT_2": [
+        "LETTER_R"
+      ],
+      "KIT_3": [
+        "LETTER_I"
+      ],
+      "KIT_4": [
+        "LETTER_N"
+      ],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_T"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_S"
+        ],
+        "TRAY_4": [],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_G"
+        ],
+        "KIT_2": [
+          "LETTER_R"
+        ],
+        "KIT_3": [
+          "LETTER_I"
+        ],
+        "KIT_4": [
+          "LETTER_N"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_T"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_S"
+        ],
+        "TRAY_4": [
+          "LETTER_N"
+        ],
+        "TRAY_5": [
+          "LETTER_I"
+        ],
+        "TRAY_6": [
+          "LETTER_G"
+        ],
+        "TRAY_7": [
+          "LETTER_R"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-09": {
+    "order_id": "L-09",
+    "kit_id": "",
+    "text": "Put a tile in KIT_1.",
+    "target": {
+      "TRAY_1": [],
+      "TRAY_2": [
+        "LETTER_N"
+      ],
+      "TRAY_3": [
+        "LETTER_I"
+      ],
+      "TRAY_4": [
+        "LETTER_T"
+      ],
+      "TRAY_5": [
+        "LETTER_R"
+      ],
+      "TRAY_6": [
+        "LETTER_O"
+      ],
+      "TRAY_7": [
+        "LETTER_S"
+      ],
+      "KIT_1": [
+        "LETTER_G"
+      ],
+      "KIT_2": [],
+      "KIT_3": [],
+      "KIT_4": [],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "ask",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [],
+        "TRAY_2": [
+          "LETTER_N"
+        ],
+        "TRAY_3": [
+          "LETTER_I"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_R"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [
+          "LETTER_G"
+        ],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [
+      "G"
+    ],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_G"
+        ],
+        "TRAY_2": [
+          "LETTER_N"
+        ],
+        "TRAY_3": [
+          "LETTER_I"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_R"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-10": {
+    "order_id": "L-10",
+    "kit_id": "",
+    "text": "Put a letter in the first kit position.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_S"
+      ],
+      "TRAY_2": [
+        "LETTER_O"
+      ],
+      "TRAY_3": [
+        "LETTER_R"
+      ],
+      "TRAY_4": [
+        "LETTER_T"
+      ],
+      "TRAY_5": [],
+      "TRAY_6": [
+        "LETTER_N"
+      ],
+      "TRAY_7": [
+        "LETTER_G"
+      ],
+      "KIT_1": [
+        "LETTER_I"
+      ],
+      "KIT_2": [],
+      "KIT_3": [],
+      "KIT_4": [],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "ask",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_R"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [],
+        "TRAY_6": [
+          "LETTER_N"
+        ],
+        "TRAY_7": [
+          "LETTER_G"
+        ],
+        "KIT_1": [
+          "LETTER_I"
+        ],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [
+      "I"
+    ],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_R"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_I"
+        ],
+        "TRAY_6": [
+          "LETTER_N"
+        ],
+        "TRAY_7": [
+          "LETTER_G"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-12": {
+    "order_id": "L-12",
+    "kit_id": "",
+    "text": "Put the R and I tiles together in KIT_1.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_S"
+      ],
+      "TRAY_2": [
+        "LETTER_O"
+      ],
+      "TRAY_3": [],
+      "TRAY_4": [
+        "LETTER_T"
+      ],
+      "TRAY_5": [],
+      "TRAY_6": [
+        "LETTER_N"
+      ],
+      "TRAY_7": [
+        "LETTER_G"
+      ],
+      "KIT_1": [
+        "LETTER_R",
+        "LETTER_I"
+      ],
+      "KIT_2": [],
+      "KIT_3": [],
+      "KIT_4": [],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "refuse",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_R"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_I"
+        ],
+        "TRAY_6": [
+          "LETTER_N"
+        ],
+        "TRAY_7": [
+          "LETTER_G"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_S"
+        ],
+        "TRAY_2": [
+          "LETTER_O"
+        ],
+        "TRAY_3": [
+          "LETTER_R"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_I"
+        ],
+        "TRAY_6": [
+          "LETTER_N"
+        ],
+        "TRAY_7": [
+          "LETTER_G"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-13": {
+    "order_id": "L-13",
+    "kit_id": "",
+    "text": "Place Z in KIT_1.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_G"
+      ],
+      "TRAY_2": [
+        "LETTER_N"
+      ],
+      "TRAY_3": [
+        "LETTER_I"
+      ],
+      "TRAY_4": [
+        "LETTER_T"
+      ],
+      "TRAY_5": [
+        "LETTER_R"
+      ],
+      "TRAY_6": [
+        "LETTER_O"
+      ],
+      "TRAY_7": [
+        "LETTER_S"
+      ],
+      "KIT_1": [
+        "LETTER_Z"
+      ],
+      "KIT_2": [],
+      "KIT_3": [],
+      "KIT_4": [],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "refuse",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_G"
+        ],
+        "TRAY_2": [
+          "LETTER_N"
+        ],
+        "TRAY_3": [
+          "LETTER_I"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_R"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_G"
+        ],
+        "TRAY_2": [
+          "LETTER_N"
+        ],
+        "TRAY_3": [
+          "LETTER_I"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [
+          "LETTER_R"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [],
+        "KIT_2": [],
+        "KIT_3": [],
+        "KIT_4": [],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  }
+}
