@@ -15,7 +15,8 @@ dropped in #16 and its pick failure case moved here.
   view, so no planner can read more. The operator answers of the task are played by
   the scripted operator (DD15).
 - The baseline gets the structured order (orders.baseline_order) and plans it with
-  baseline.plan_from_order: the recipe of its kit_id, else its target (Chapter 11,
+  baseline.plan_from_order towards baseline.order_target: the recipe of its kit_id,
+  or the full tray of its word in the letter cell, else its target (Chapter 11,
   DD24). It skips the ambiguity question (DD25), so its order text is left empty. A
   target that breaks a rule of the cell (DD25) or that cannot be built is refused by
   the baseline itself (proposal).
@@ -67,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ssm3 import planner as planner_module
-from ssm3.baseline import RECIPE_FILE, load_recipes, plan_from_order, recipe
+from ssm3.baseline import RECIPE_FILE, load_recipes, order_target, plan_from_order
 from ssm3.capability import load_capability
 from ssm3.cell import SimulatedCell
 from ssm3.checker import rule_override, tray_shape_problem
@@ -121,7 +122,7 @@ def baseline_planner(task, recipes=None):
 
     def plan(text, state, capability, history):
         try:
-            target = recipe(order["kit_id"], recipes) if order.get("kit_id") else order["target"]
+            target = order_target(order, state, capability, recipes)
         except ValueError as error:
             return json.dumps({"refuse": str(error)})
         problem = tray_shape_problem(target, capability) or rule_override(target, state, capability,
