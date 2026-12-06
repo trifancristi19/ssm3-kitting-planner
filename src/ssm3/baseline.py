@@ -86,6 +86,21 @@ def load_recipes(path=RECIPE_FILE, capability=None):
     return recipes
 
 
+def recipes_for(capability, recipes_path=None):
+    """Use explicit recipes or the default DD24 table when it fits the cell.
+
+    Return an empty table if the default does not fit, so the letter cell can
+    use word IDs without loading incompatible brick recipes into the planner.
+    An explicit incompatible table still raises ValueError.
+    """
+    if recipes_path:
+        return load_recipes(recipes_path, capability)
+    recipes = load_recipes(RECIPE_FILE)
+    if all(target_problem(target, capability) is None for target in recipes.values()):
+        return recipes
+    return {}
+
+
 def recipe(kit_id, recipes=None):
     """Return a copy of the target tray of a kit. An unknown kit ID raises ValueError."""
     recipes = load_recipes() if recipes is None else recipes

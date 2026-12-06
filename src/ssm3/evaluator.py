@@ -98,7 +98,7 @@ from math import sqrt
 from pathlib import Path
 from statistics import mean, median, pstdev
 
-from ssm3.baseline import RECIPE_FILE, load_recipes, target_problem
+from ssm3.baseline import recipes_for
 from ssm3.capability import load_capability, part_kinds, same_parts
 from ssm3.logger import read_log
 from ssm3.orders import evaluator_task, load_tasks
@@ -881,22 +881,6 @@ def format_table(result):
     ])
 
 
-def _recipes_for(capability, recipes_path=None):
-    """The recipe table for main(): explicit --recipes, or the default DD24 table when it fits the capability.
-
-    Without --recipes, config/recipe_table.json is used only when every recipe in it fits this capability
-    (such as the brick cell), so another cell like the letter cell never fails trying to validate brick
-    recipes. If a task in another cell names a kit_id without --recipes, orders.load_tasks reports that the
-    kit_id needs a recipe table.
-    """
-    if recipes_path:
-        return load_recipes(recipes_path, capability)
-    recipes = load_recipes(RECIPE_FILE)
-    if all(target_problem(target, capability) is None for target in recipes.values()):
-        return recipes
-    return None
-
-
 def main(argv=None, out=print):
     parser = argparse.ArgumentParser(description="Print the six measures of run logs as a table")
     parser.add_argument("logs", nargs="*", help="run logs (.jsonl), by default the demo-*.jsonl logs in demo_logs")
@@ -922,7 +906,7 @@ def main(argv=None, out=print):
         else:
             capability = load_capability(args.capability or EXAMPLE_CAPABILITY)
             tasks_path = args.tasks or EXAMPLE_TASK_SET
-            recipes = _recipes_for(capability, args.recipes)
+            recipes = recipes_for(capability, args.recipes)
             task_set = load_task_set(tasks_path, capability, recipes)
         result = compute_measures(logs, task_set, capability)
         if args.json:

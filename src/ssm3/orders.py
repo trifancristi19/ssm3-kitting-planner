@@ -11,6 +11,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
+from ssm3.baseline import kit_slots, load_words, order_target, tray_slots, word_problem
 from ssm3.cell import level_names
 from ssm3.checker import rule_override, tray_shape_problem
 from ssm3.order_check import answer_selection, find_ambiguity
@@ -42,8 +43,9 @@ def _tray(tray, capability, label):
 def validate_order(order, capability, recipes=None, *, allow_rule_override=False):
     """Validate the five DD23 fields; accept a target, a kit ID or both.
 
-    Only refuse tasks may opt into a shape-only requested target check. Recipes,
-    expected trays and starting states always contain known parts within capacity.
+    Only refuse tasks may opt into a shape-only requested target check. A brick
+    recipe fixes the full tray. A word fixes only the kit. Recipes, expected
+    trays and starting states always contain known parts within capacity.
     """
     _require(isinstance(order, dict), 'order must be an object')
     _require(set(order) <= set(ORDER_FIELDS), 'unknown order field')
@@ -68,10 +70,22 @@ def validate_order(order, capability, recipes=None, *, allow_rule_override=False
         else:
             _tray(target, capability, 'target')
     if kit_id:
-        _require(recipes is not None, f'kit_id {kit_id!r} needs a recipe table')
-        _require(isinstance(recipes, dict) and kit_id in recipes, f'unknown kit_id {kit_id!r} in recipe table')
-        _tray(recipes[kit_id], capability, f'recipe {kit_id}')
-        _require(not target or target == recipes[kit_id], f'target differs from recipe {kit_id}')
+        _require(recipes is None or isinstance(recipes, dict), 'recipe table must be an object')
+        if recipes is not None and kit_id in recipes:
+            _tray(recipes[kit_id], capability, f'recipe {kit_id}')
+            _require(not target or target == recipes[kit_id], f'target differs from recipe {kit_id}')
+        elif not capability['positions']['bins'] and kit_slots(capability) and tray_slots(capability):
+            words = load_words()
+            _require(kit_id in words, f'unknown kit_id {kit_id!r} in word table. A custom kit_id needs a recipe table')
+            _require(all(part in capability['parts'] for part in words[kit_id]),
+                     f'word {kit_id} needs parts not in the capability file')
+            _require(len(words[kit_id]) <= len(kit_slots(capability)), f'word {kit_id} does not fit in the kit')
+            if target:
+                problem = word_problem(target, kit_id, capability, words)
+                _require(problem is None, problem)
+        else:
+            _require(recipes is not None, f'kit_id {kit_id!r} needs a recipe table')
+            _require(kit_id in recipes, f'unknown kit_id {kit_id!r} in recipe table')
     return order
 
 
@@ -175,17 +189,12 @@ def validate_task(task, capability, recipes=None, initial_state=None):
     _require(outcome in ('done', 'ask', 'refuse'), 'unknown expected_outcome')
     order = validate_order({key: task[key] for key in ORDER_FIELDS}, capability, recipes,
                            allow_rule_override=outcome == 'refuse')
-    target = order['target'] or recipes[order['kit_id']]
     tray = task['expected_tray']
     _require(isinstance(tray, dict) and 'slots' in tray and set(tray) <= {'slots', 'return'},
              'expected_tray needs slots and may include return')
     _tray(tray['slots'], capability, 'expected_tray.slots')
     if 'return' in tray:
         _parts(tray['return'], capability, 'expected_tray.return', capability['limits']['return_capacity'])
-    if outcome != 'refuse':
-        _require(target == tray['slots'], 'structured target differs from expected tray')
-    else:
-        _require(target != tray['slots'], 'refuse task must request a different tray')
     answers = task.get('operator_answers', [])
     _require(isinstance(answers, list) and all(isinstance(a, str) and a.strip() for a in answers),
              'operator_answers must be a list of non-empty strings')
@@ -197,6 +206,11 @@ def validate_task(task, capability, recipes=None, initial_state=None):
     state = task.get('initial_state', initial_state)
     _require(state is not None, 'every task needs a starting state to check its outcome')
     _validate_state(state, capability)
+    target = order['target'] or order_target(order, state, capability, recipes=recipes or {})
+    if outcome != 'refuse':
+        _require(target == tray['slots'], 'structured target differs from expected tray')
+    else:
+        _require(target != tray['slots'], 'refuse task must request a different tray')
     for slot in order['protected']:
         _require(tray['slots'][slot] == state['slots'][slot], f'expected result changes protected slot {slot}')
     violation = rule_override(target, state, capability, order['protected'])
