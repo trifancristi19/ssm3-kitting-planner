@@ -68,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ssm3 import planner as planner_module
-from ssm3.baseline import RECIPE_FILE, load_recipes, order_target, plan_from_order, target_problem
+from ssm3.baseline import order_target, plan_from_order, recipes_for
 from ssm3.capability import load_capability
 from ssm3.cell import SimulatedCell
 from ssm3.checker import rule_override, tray_shape_problem
@@ -381,13 +381,7 @@ def main(argv=None, out=print, sleep=time.sleep):
         raise SystemExit("--reps must be at least 1")
 
     capability = load_capability(args.capability)
-    if args.recipes:
-        recipes = load_recipes(args.recipes, capability)
-    else:
-        # The default brick recipes do not fit the letter cell. Words come from the word table.
-        recipes = load_recipes(RECIPE_FILE)
-        if any(target_problem(target, capability) for target in recipes.values()):
-            recipes = {}
+    recipes = recipes_for(capability, args.recipes)
     initial_states = None
     if args.initial_states:
         initial_states = json.loads(Path(args.initial_states).read_text(encoding="utf-8"))

@@ -44,7 +44,7 @@ def validate_order(order, capability, recipes=None, *, allow_rule_override=False
     """Validate the five DD23 fields; accept a target, a kit ID or both.
 
     Only refuse tasks may opt into a shape-only requested target check. A brick
-    recipe fixes the full tray; a word fixes only the kit. Recipes, expected
+    recipe fixes the full tray. A word fixes only the kit. Recipes, expected
     trays and starting states always contain known parts within capacity.
     """
     _require(isinstance(order, dict), 'order must be an object')
@@ -76,7 +76,7 @@ def validate_order(order, capability, recipes=None, *, allow_rule_override=False
             _require(not target or target == recipes[kit_id], f'target differs from recipe {kit_id}')
         elif not capability['positions']['bins'] and kit_slots(capability) and tray_slots(capability):
             words = load_words()
-            _require(kit_id in words, f'unknown kit_id {kit_id!r} in word table; a custom kit_id needs a recipe table')
+            _require(kit_id in words, f'unknown kit_id {kit_id!r} in word table. A custom kit_id needs a recipe table')
             _require(all(part in capability['parts'] for part in words[kit_id]),
                      f'word {kit_id} needs parts not in the capability file')
             _require(len(words[kit_id]) <= len(kit_slots(capability)), f'word {kit_id} does not fit in the kit')

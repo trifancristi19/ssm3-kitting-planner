@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ssm3 import study
-from ssm3.baseline import load_recipes, word_target
+from ssm3.baseline import load_recipes, recipes_for, word_target
 from ssm3.capability import load_capability
 from ssm3.evaluator import main as evaluate_main
 from ssm3.logger import read_log
@@ -153,3 +153,18 @@ def test_letter_cli_rejects_an_explicit_incompatible_recipe(tmp_path):
                     "--tasks", str(CONFIG / "task_set_letters_dev.json"),
                     "--recipes", str(CONFIG / "recipe_table.json"), "--log-dir", str(tmp_path)],
                    out=lambda line: None)
+
+
+def test_shared_recipe_selection_defaults(letter_capability):
+    brick_capability = load_capability(CONFIG / "capability_kitting.json")
+    assert recipes_for(brick_capability) == load_recipes(capability=brick_capability)
+    assert recipes_for(letter_capability) == {}
+
+
+def test_shared_recipe_selection_explicit(letter_capability, ring_task, tmp_path):
+    recipes = {"CUSTOM": ring_task["target"]}
+    path = tmp_path / "recipes.json"
+    path.write_text(json.dumps(recipes), encoding="utf-8")
+    assert recipes_for(letter_capability, path) == recipes
+    with pytest.raises(ValueError, match="Recipe KIT_A"):
+        recipes_for(letter_capability, CONFIG / "recipe_table.json")
