@@ -23,7 +23,7 @@ in RoboDK. A log with an injected drop_part or move_part failure is refused, bec
 failure moved a tile outside the plan. A refused file needs no RoboDK.
 
 Everything is checked against config/capability_letters.json, the capability file of the
-letter cell (proposal), unless --capability names another file. A station built for
+letter cell (DD27, Chapter 6), unless --capability names another file. A station built for
 another word (cd src; python -m ssm3.robodk_cell --build --source path/to/station.rdk
 --word KITS) holds tiles that file does not know, so --from-station then reads the
 capability from the station instead.

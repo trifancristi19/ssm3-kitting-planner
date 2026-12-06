@@ -13,6 +13,9 @@ from ssm3.logger import read_log
 from ssm3.orders import load_tasks
 
 ROOT = Path(__file__).resolve().parent.parent
+# The command line runs the letter development set by default (DD37), so the brick tests name their files.
+BRICKS = ["--tasks", str(ROOT / "config" / "example_tasks.json"),
+          "--capability", str(ROOT / "config" / "capability_kitting.json")]
 
 
 @pytest.fixture
@@ -420,7 +423,8 @@ def test_without_a_key_the_command_line_runs_the_baseline_only_and_leaves_no_mod
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(planner_module, "ENV_FILE", tmp_path / "no.env")
     lines = []
-    manifest = study.main(["--reps", "1", "--yes", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path / "logs")],
+    manifest = study.main([*BRICKS, "--reps", "1", "--yes", "--only", "EX-PLAN-01", "--log-dir",
+                           str(tmp_path / "logs")],
                           out=lines.append)
     assert "only the baseline runs" in lines[0]
     assert [e["approach"] for e in manifest] == ["baseline"]
@@ -429,7 +433,7 @@ def test_without_a_key_the_command_line_runs_the_baseline_only_and_leaves_no_mod
 
 def test_the_command_line_runs_the_baseline_only(tmp_path):
     lines = []
-    manifest = study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "REFUSE-02", "--log-dir",
+    manifest = study.main([*BRICKS, "--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "REFUSE-02", "--log-dir",
                            str(tmp_path)], out=lines.append)
     assert [(e["order_id"], e["outcome"]) for e in manifest] == [("EX-PLAN-01", "done"), ("REFUSE-02", "refused")]
     assert lines[0].startswith("2 tasks, 2 runs, no model calls")
@@ -438,20 +442,45 @@ def test_the_command_line_runs_the_baseline_only(tmp_path):
 
 def test_the_command_line_runs_the_kit_tasks_with_the_recipe_table(tmp_path):
     manifest = study.main(["--no-llm", "--reps", "1", "--tasks", str(ROOT / "config" / "task_set_kits.json"),
+                           "--capability", str(ROOT / "config" / "capability_kitting.json"),
                            "--log-dir", str(tmp_path)], out=lambda line: None)
     assert len(manifest) == 9 and {e["outcome"] for e in manifest} == {"done"}
 
 
 def test_the_command_line_refuses_unknown_tasks_zero_repetitions_and_a_used_folder(tmp_path):
     with pytest.raises(SystemExit, match="NOPE"):
-        study.main(["--no-llm", "--only", "NOPE", "--log-dir", str(tmp_path)], out=lambda line: None)
+        study.main([*BRICKS, "--no-llm", "--only", "NOPE", "--log-dir", str(tmp_path)], out=lambda line: None)
     with pytest.raises(SystemExit, match="at least 1"):
-        study.main(["--no-llm", "--reps", "0", "--log-dir", str(tmp_path)], out=lambda line: None)
-    study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
+        study.main([*BRICKS, "--no-llm", "--reps", "0", "--log-dir", str(tmp_path)], out=lambda line: None)
+    study.main([*BRICKS, "--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
                out=lambda line: None)
     with pytest.raises(SystemExit, match="new log folder"):
-        study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
+        study.main([*BRICKS, "--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
                    out=lambda line: None)
+
+
+@pytest.mark.parametrize("options", [
+    ["--tasks", str(ROOT / "config" / "task_set_kits.json")],
+    ["--tasks", str(ROOT / "config" / "task_set_kits.json"), "--recipes", str(ROOT / "config" / "recipe_table.json")],
+    ["--capability", str(ROOT / "config" / "capability_kitting.json")],
+    ["--tasks", "no_such_file.json"],
+], ids=["tasks only", "tasks and recipes", "capability only", "missing file"])
+def test_files_of_different_cells_say_what_to_check_instead_of_a_traceback(options, tmp_path):
+    with pytest.raises(SystemExit, match="Not run: .*Check that --tasks, --capability and --recipes name the same"):
+        study.main([*options, "--no-llm", "--reps", "1", "--log-dir", str(tmp_path)], out=lambda line: None)
+
+
+def test_the_command_line_runs_the_letter_development_set_by_default(tmp_path):
+    # DD37 and DD22: without --tasks the runner uses the letter development set, never the evaluation set.
+    capability = load_capability(ROOT / "config" / "capability_letters.json")
+    development = load_tasks(ROOT / "config" / "task_set_letters_dev.json", capability)
+    evaluation = load_tasks(ROOT / "config" / "task_set_letters_eval.json", capability)
+    manifest = study.main(["--no-llm", "--reps", "1", "--log-dir", str(tmp_path)], out=lambda line: None)
+    assert [entry["order_id"] for entry in manifest] == list(development)
+    assert not {entry["order_id"] for entry in manifest} & set(evaluation)
+    expected = {"done": "done", "ask": "done", "refuse": "refused"}
+    assert [entry["outcome"] for entry in manifest] == [expected[task["expected_outcome"]]
+                                                        for task in development.values()]
 
 # Letter tasks (DD22, DD23 and DD25)
 
