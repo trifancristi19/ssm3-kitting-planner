@@ -334,14 +334,21 @@ def test_a_not_run_failure_case_stays_not_run_next_to_a_finished_clean_run(tasks
 
 
 def test_a_key_refused_after_a_provider_limit_deletes_every_attempt_of_that_run(tasks, capability, tmp_path):
-    answers = iter([planner_module.ProviderLimit("429"), planner_module.ModelAccessError("401 invalid key")])
+    answers = iter([planner_module.ProviderLimit("429"), planner_module.ProviderLimit("429"),
+                    planner_module.ModelAccessError("401 invalid key")])
 
     def limited_then_refused(task, text, state, history):
         raise next(answers)
 
     manifest = run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path,
-                   FakeModel(tasks, capability, limited_then_refused), reps=1, approaches=("open loop",))
-    assert [(entry["status"], entry["logs"]) for entry in manifest] == [("skipped", [])]
+                   FakeModel(tasks, capability, limited_then_refused), reps=1,
+                   approaches=("open loop", "closed loop"))
+    assert [(entry["status"], entry["provider_limits"], entry["logs"]) for entry in manifest] == [
+        ("skipped", 2, []),
+        ("skipped", 0, []),
+    ]
+    written = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert [entry["provider_limits"] for entry in written] == [2, 0]
     assert list(tmp_path.rglob("*.jsonl")) == []
 
 

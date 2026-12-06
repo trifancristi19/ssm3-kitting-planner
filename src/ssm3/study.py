@@ -15,7 +15,8 @@ dropped in #16 and its pick failure case moved here.
   view, so no planner can read more. The operator answers of the task are played by
   the scripted operator (DD15).
 - The baseline gets the structured order (orders.baseline_order) and plans it with
-  baseline.plan_from_order: the recipe of its kit_id, else its target (Chapter 11,
+  baseline.plan_from_order towards baseline.order_target: the recipe of its kit_id,
+  or the full tray of its word in the letter cell, else its target (Chapter 11,
   DD24). It skips the ambiguity question (DD25), so its order text is left empty. A
   target that breaks a rule of the cell (DD25) or that cannot be built is refused by
   the baseline itself (proposal).
@@ -67,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ssm3 import planner as planner_module
-from ssm3.baseline import RECIPE_FILE, load_recipes, plan_from_order, recipe
+from ssm3.baseline import RECIPE_FILE, load_recipes, order_target, plan_from_order
 from ssm3.capability import load_capability
 from ssm3.cell import SimulatedCell
 from ssm3.checker import rule_override, tray_shape_problem
@@ -121,7 +122,7 @@ def baseline_planner(task, recipes=None):
 
     def plan(text, state, capability, history):
         try:
-            target = recipe(order["kit_id"], recipes) if order.get("kit_id") else order["target"]
+            target = order_target(order, state, capability, recipes)
         except ValueError as error:
             return json.dumps({"refuse": str(error)})
         problem = tray_shape_problem(target, capability) or rule_override(target, state, capability,
@@ -231,7 +232,8 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
     """Run one task once with one approach, repeated after a provider limit (DD21). Returns the manifest entry.
 
     A ModelAccessError, a key that is missing or refused, deletes the logs of this run and is raised again, so the
-    runner skips the run without leaving a half log in the folder.
+    runner skips the run without leaving a half log in the folder. Any provider limits hit before the refused key
+    are kept on the error (error.provider_limits) so run_study can record them in manifest.json.
     """
     attempts = itertools.count(1)
     budget_plan = expected_plan(task, capability, recipes, initial_states)
@@ -254,13 +256,16 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
 
     try:
         result = run_with_provider_repeats(attempt)
-    except planner_module.ModelAccessError:
+    except planner_module.ModelAccessError as error:
+        error.provider_limits = sum(len(log.of_kind("provider_limit")) for log in logs)
         for log in logs:
             log.path.unlink(missing_ok=True)
         raise
     summary = result["result"] or {}
+    limits = sum(len(log.of_kind("provider_limit")) for log in logs)
     return {"order_id": task["order_id"], "approach": approach, "condition": condition, "case": case,
             "repetition": rep, "status": result["status"], "attempts": result["attempts"],
+            "provider_limits": limits,
             "outcome": summary.get("outcome"), "reason": summary.get("reason"), "steps_run": summary.get("steps_run"),
             "planner_calls": summary.get("planner_calls"), "logs": [str(log.path) for log in logs]}
 
@@ -296,7 +301,7 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
         task = tasks[task_id]
         head = {"order_id": task_id, "approach": approach, "condition": condition, "case": case, "repetition": rep}
         if approach != BASELINE and skipped:
-            manifest.append({**head, "status": "skipped", "reason": skipped, "logs": []})
+            manifest.append({**head, "status": "skipped", "reason": skipped, "provider_limits": 0, "logs": []})
             _write_manifest(path, earlier, manifest)
             continue
         if approach == BASELINE:
@@ -311,7 +316,8 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
         except planner_module.ModelAccessError as error:
             skipped = f"the language model cannot be used: {error}"
             out(f"Skipping the language model runs, {skipped}")
-            manifest.append({**head, "status": "skipped", "reason": skipped, "logs": []})
+            manifest.append({**head, "status": "skipped", "reason": skipped,
+                             "provider_limits": getattr(error, "provider_limits", 0), "logs": []})
             _write_manifest(path, earlier, manifest)
             continue
         manifest.append(entry)

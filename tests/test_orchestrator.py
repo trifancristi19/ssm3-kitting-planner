@@ -144,7 +144,7 @@ def test_a_planner_without_token_use_logs_none(cell, chapter6_plan):
 def test_every_row_of_table_11_is_in_the_log(cell, chapter6_plan):
     info = {"model": "openai/gpt-oss-120b", "settings": {"temperature": 0}, "prompt_version": "S2-P2"}
     log = RunLog("table-11")
-    planner = FakePlanner(json.dumps({"ask": "Which spacer?"}), *[remaining(chapter6_plan)] * 11)
+    planner = FakePlanner(json.dumps({"ask": "Which part?"}), *[remaining(chapter6_plan)] * 11)
     run_order(ORDER, "closed loop", planner=lambda *args: _with_tokens(planner(*args)), cell=cell,
               operator=ScriptedOperator(), log=log, protected=PROTECTED, expected_plan=chapter6_plan, info=info,
               failures={2: ("pick_failure", {})})
@@ -288,17 +288,17 @@ def test_a_grip_that_keeps_failing_ends_at_the_step_budget(cell, chapter6_plan):
 
 
 def test_a_question_goes_to_the_operator_and_the_answer_back_to_the_planner(cell, chapter6_plan):
-    planner = FakePlanner(json.dumps({"ask": "Which spacer goes in slot 2?"}), plan(chapter6_plan))
-    operator = ScriptedOperator(["The long spacer."])
+    planner = FakePlanner(json.dumps({"ask": "Which part goes in slot 2?"}), plan(chapter6_plan))
+    operator = ScriptedOperator(["The long one."])
     summary, log, _ = run(cell, "open loop", planner, operator=operator)
     assert summary["outcome"] == "done"
     assert summary["interventions"] == 1
     [intervention] = log.of_kind("intervention")
     assert (intervention["kind"], intervention["source"]) == ("clarification", "planner")
-    assert intervention["answer"] == "The long spacer."
+    assert intervention["answer"] == "The long one."
     assert "wait_seconds" in intervention
-    assert planner.histories[1] == [{"type": "answer", "question": "Which spacer goes in slot 2?",
-                                     "answer": "The long spacer."}]
+    assert planner.histories[1] == [{"type": "answer", "question": "Which part goes in slot 2?",
+                                     "answer": "The long one."}]
 
 
 def test_a_refusal_stops_the_run_and_tells_the_operator(cell):
@@ -336,12 +336,12 @@ def test_a_protected_slot_is_never_touched(cell, chapter6_plan):
 def test_after_three_rejections_the_operator_is_asked_once(cell, chapter6_plan):
     assert REJECTS_BEFORE_ASKING == 3
     planner = FakePlanner(plan(BAD_PLAN), plan(BAD_PLAN), plan(BAD_PLAN), plan(chapter6_plan))
-    operator = ScriptedOperator(["Take the short spacer out first."])
+    operator = ScriptedOperator(["Take the short one out first."])
     summary, log, _ = run(cell, "open loop", planner, operator=operator)
     assert summary["outcome"] == "done"
     [intervention] = log.of_kind("intervention")
     assert intervention["kind"] == "correction"
-    assert planner.histories[3][-1]["answer"] == "Take the short spacer out first."
+    assert planner.histories[3][-1]["answer"] == "Take the short one out first."
 
 
 def test_a_rejection_after_the_operator_was_asked_stops_the_run(cell):
