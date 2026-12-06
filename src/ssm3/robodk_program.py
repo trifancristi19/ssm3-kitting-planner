@@ -1,4 +1,4 @@
-"""RoboDK executor: a checked plan becomes a Python program for the letter cell (proposal).
+"""RoboDK executor: a checked plan becomes a Python program for the letter cell (DD27).
 
 After the client meeting of 23 November 2026, Mrs Johnson and Mr van der Kolk asked
 for generated Python programs that run in RoboDK with preset positions. This module
@@ -25,9 +25,9 @@ same loop as every other run (planner, checker and simulated cell, Chapter 9), s
 in the state the station holds, and the steps that ran become the program.
 
 This module never imports robodk and never calls a model itself (plan_order gets the
-planner from its caller), so the tests and CI can use all of it. The letter cell is not
-in the Design Document yet (DD9 and FR14 make RoboDK a Could item), so every choice here
-is a proposal.
+planner from its caller), so the tests and CI can use all of it. DD27 makes the letter
+cell in RoboDK the main use case and running checked plans in RoboDK a Must (FR14).
+Choices the Design Document does not settle are marked as a proposal.
 """
 
 import re

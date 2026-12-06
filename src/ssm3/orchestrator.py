@@ -49,9 +49,10 @@ The rules of the loop:
 - A model call over its time limit (60 seconds, DD14) ends the run safely as
   stopped, with a run_end like every other run. It is not repeated, because DD14
   keeps a timeout apart from a provider limit.
-- A failure that the cell cannot apply, such as a slip of a part that has no bin in
-  the capability file, also ends the run as stopped before the step it was meant
-  for (proposal), so the evaluator never gets a run without an outcome.
+- A failure that the cell cannot apply, such as a drop fault while the gripper holds
+  a tile it held at the start of the run, which has no slot to fall back to (DD34),
+  also ends the run as stopped before the step it was meant for (proposal), so the
+  evaluator never gets a run without an outcome.
 
 Choices the Design Document does not settle are marked "proposal" below.
 

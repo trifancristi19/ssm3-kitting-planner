@@ -26,8 +26,8 @@ def test_example_capability_file_loads():
     assert all(source in bins for source in capability["parts"].values())
 
 
-# The example capability file of Chapter 6 in Design Document 0.4, copied exactly. CI cannot read the
-# Design Document, so keep this text in step with Chapter 6 by hand.
+# The example capability file of Chapter 6 in Design Document 0.4, kept as a fixed test example.
+# Chapter 6 now uses the bricks of DD24, so this text is no longer kept in step with it.
 CHAPTER_6_CAPABILITY = """
 {
   "positions": {

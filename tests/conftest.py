@@ -28,8 +28,8 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
 
 
-# The Chapter 6 plan of Design Document 0.4, copied exactly. CI cannot read the Design Document,
-# so keep this text in step with Chapter 6 by hand.
+# The Chapter 6 plan of Design Document 0.4, kept as a fixed test example. Chapter 6 now uses the
+# bricks of DD24, so this text is no longer kept in step with it.
 PLAN_JSON = """
 {"plan": [
   {"function": "move_to", "args": {"position": "SLOT_2"}},

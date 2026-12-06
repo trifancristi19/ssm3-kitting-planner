@@ -53,11 +53,16 @@ language model runs only with --yes. The tests never call a model: they give the
 runner a fake planner.
 
     .venv\\Scripts\\python scripts\\run_study.py --no-llm --reps 1
-    .venv\\Scripts\\python scripts\\run_study.py --tasks config\\task_set_kits.json --no-llm --reps 1
     .venv\\Scripts\\python scripts\\run_study.py --reps 5 --cases clean pick-failure --yes
-    .venv\\Scripts\\python scripts\\evaluate.py (Get-ChildItem study_logs\\<folder>\\clean-default\\*.jsonl).FullName
+    .venv\\Scripts\\python scripts\\evaluate.py --tasks <task file> --capability <capability file>
+        (Get-ChildItem study_logs\\<folder>\\clean-default\\*.jsonl).FullName
 
-The last line is for PowerShell, which does not expand *.jsonl itself, and neither does cmd.
+Without --tasks and --capability the runner uses the letter development set in the letter
+cell (DD37, and DD22 for the development set only). Brick runs name both files, such as
+--tasks config\\task_set_kits.json --capability config\\capability_kitting.json. The
+evaluator needs the same two files as the study, because its own defaults are the brick
+example tasks. The last line is for PowerShell, which does not expand *.jsonl itself, and
+neither does cmd.
 """
 
 import argparse
@@ -79,8 +84,10 @@ from ssm3.orchestrator import ProviderLimit, run_order, run_with_provider_repeat
 from ssm3.orders import baseline_order, evaluator_task, load_tasks, planner_order
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_TASKS = ROOT / "config" / "example_tasks.json"
-DEFAULT_CAPABILITY = ROOT / "config" / "capability_kitting.json"
+# The pilot and Study 2 run on the letter tasks (DD37), and the pilot only on the development set (DD22), so
+# a run without --tasks never uses the evaluation set or the brick cell.
+DEFAULT_TASKS = ROOT / "config" / "task_set_letters_dev.json"
+DEFAULT_CAPABILITY = ROOT / "config" / "capability_letters.json"
 DEFAULT_LOG_DIR = ROOT / "study_logs"
 
 BASELINE, OPEN, CLOSED = "baseline", "open loop", "closed loop"
@@ -355,8 +362,10 @@ def evaluate(manifest, tasks, capability=None):
 
 def main(argv=None, out=print, sleep=time.sleep):
     parser = argparse.ArgumentParser(description="Run every task with the baseline, open loop and closed loop")
-    parser.add_argument("--tasks", default=str(DEFAULT_TASKS), help="task file in the format of DD23")
-    parser.add_argument("--capability", default=str(DEFAULT_CAPABILITY), help="capability file")
+    parser.add_argument("--tasks", default=str(DEFAULT_TASKS),
+                        help="task file in the format of DD23 (the letter development set by default)")
+    parser.add_argument("--capability", default=str(DEFAULT_CAPABILITY),
+                        help="capability file (the letter cell by default)")
     parser.add_argument("--recipes", help="recipe table of DD24 for kit tasks (the default is used when it fits)")
     parser.add_argument("--initial-states", help="JSON file of start states by order ID, for tasks without one")
     parser.add_argument("--approaches", nargs="+", choices=("baseline", "open", "closed"),
@@ -380,12 +389,17 @@ def main(argv=None, out=print, sleep=time.sleep):
     if args.reps < 1:
         raise SystemExit("--reps must be at least 1")
 
-    capability = load_capability(args.capability)
-    recipes = recipes_for(capability, args.recipes)
-    initial_states = None
-    if args.initial_states:
-        initial_states = json.loads(Path(args.initial_states).read_text(encoding="utf-8"))
-    tasks = load_tasks(args.tasks, capability, recipes, initial_states)
+    try:
+        capability = load_capability(args.capability)
+        recipes = recipes_for(capability, args.recipes)
+        initial_states = None
+        if args.initial_states:
+            initial_states = json.loads(Path(args.initial_states).read_text(encoding="utf-8"))
+        tasks = load_tasks(args.tasks, capability, recipes, initial_states)
+    except (OSError, ValueError) as error:
+        # The letter cell is the default, so brick files with only one of the two flags end here.
+        raise SystemExit(f"Not run: {error}. Check that --tasks, --capability and --recipes name the "
+                         "same cell (--tasks and --capability default to the letter cell).") from error
     if args.only:
         unknown = [task_id for task_id in args.only if task_id not in tasks]
         if unknown:

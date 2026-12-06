@@ -179,6 +179,39 @@ def _records(run):
     return list(getattr(run, "records", run))
 
 
+def _log_name(run, records):
+    """The file of a run, or its run ID when it was given as records."""
+    if isinstance(run, str | Path):
+        return str(run)
+    if getattr(run, "path", None):
+        return str(run.path)
+    start = next((record for record in records if record["event"] == "run_start"), {})
+    return f"Run {start.get('run_id', '?')}"
+
+
+def _unknown_parts(records, capability):
+    """The parts in the cell states of a log that the capability file does not have, sorted.
+
+    A log of another cell, such as a demo log from before the bricks of DD24, holds parts that are
+    not in the capability file, and every run of it would be scored as a failure. The parts come
+    from the start and final states, the bins, the tray, the return position and the gripper.
+    """
+    found = set()
+    for record in records:
+        for key in ("initial_state", "final_state"):
+            state = record.get(key)
+            if not isinstance(state, dict):
+                continue
+            places = [parts for place in ("bins", "slots") if isinstance(state.get(place), dict)
+                      for parts in state[place].values()]
+            for parts in [*places, state.get("return")]:
+                if isinstance(parts, list):
+                    found.update(part for part in parts if isinstance(part, str))
+            if isinstance(state.get("gripper"), str):
+                found.add(state["gripper"])
+    return sorted(part for part in found if part not in capability["parts"])
+
+
 def _tray(state, expected):
     """The slots (and the return position, when the task names it) of a cell state, empty slots included."""
     slots = {slot: list(parts) for slot, parts in state.get("slots", {}).items()}
@@ -650,10 +683,24 @@ def compute_measures(run_logs, task_set, capability=None):
     prompt, condition and repetition of their run_start.
     An aggregate only has runs that finished, and its not_run is how many logs of that
     group did not. A group without a finished run is None. A rate with nothing to divide
-    by is None.
+    by is None. With a capability, a log whose cell states hold parts the capability file
+    does not know is a log of another cell, and ValueError names every such log.
     """
     kinds = part_kinds(capability) if capability else None
-    runs = [_evaluate_run(_records(run), task_set, kinds) for run in run_logs]
+    runs, foreign = [], []
+    for run in run_logs:
+        records = _records(run)
+        unknown = _unknown_parts(records, capability) if capability else []
+        if unknown:
+            foreign.append(f"{_log_name(run, records)} ({', '.join(unknown)})")
+        else:
+            runs.append(_evaluate_run(records, task_set, kinds))
+    if foreign:
+        holds = "1 log holds" if len(foreign) == 1 else f"{len(foreign)} logs hold"
+        more = f"\nand {len(foreign) - 5} more" if len(foreign) > 5 else ""
+        raise ValueError(f"{holds} parts that the capability file does not know, so they are logs of another "
+                         "cell. Leave them out or give the capability file of their cell:\n"
+                         + "\n".join(foreign[:5]) + more)
     _mark_repeated_attempts(runs)
     variants = sorted(dict.fromkeys(run["variant"] for run in runs), key=_variant_position)
     variant_of = {run["condition"]: run["variant"] for run in runs}

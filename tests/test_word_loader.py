@@ -148,7 +148,7 @@ def test_letter_cli_accepts_an_explicit_recipe(ring_task, tmp_path):
 
 
 def test_letter_cli_rejects_an_explicit_incompatible_recipe(tmp_path):
-    with pytest.raises(ValueError, match="Recipe KIT_A"):
+    with pytest.raises(SystemExit, match="Recipe KIT_A.*name the same cell"):
         study.main(["--no-llm", "--reps", "1", "--capability", str(LETTER_CAPABILITY),
                     "--tasks", str(CONFIG / "task_set_letters_dev.json"),
                     "--recipes", str(CONFIG / "recipe_table.json"), "--log-dir", str(tmp_path)],

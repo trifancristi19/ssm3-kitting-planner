@@ -1305,3 +1305,72 @@ def test_a_missing_task_file_exits_with_cannot_evaluate(tmp_path):
     path.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log()).records), encoding="utf-8")
     with pytest.raises(SystemExit, match="Cannot evaluate"):
         main([str(path), "--tasks", str(tmp_path / "missing.json")], out=lambda text: None)
+
+
+def test_a_log_of_another_cell_is_refused_instead_of_scored(tmp_path):
+    # A demo log from before the bricks of DD24 would otherwise count as a failed run.
+    capability = load_capability(LETTER_CAPABILITY)
+    with pytest.raises(ValueError, match=r"(?s)1 log holds .*another cell.*Run r1 \(BRICK_2X2_RED, BRICK_2X4_BLUE"):
+        compute_measures([finish(make_log())], TASKS, capability)
+    paths = []
+    for name in ("old-1", "old-2"):
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text("".join(json.dumps(record) + "\n" for record in finish(make_log(name)).records),
+                        encoding="utf-8")
+        paths.append(str(path))
+    with pytest.raises(SystemExit, match=r"(?s)Cannot evaluate: 2 logs hold .*old-1.jsonl .*old-2.jsonl"):
+        main([*paths, "--capability", str(LETTER_CAPABILITY), "--tasks", str(write_letter_tasks(tmp_path))],
+             out=lambda text: None)
+
+
+@pytest.mark.parametrize("state", [
+    {"slots": {}, "gripper": "SPACER_BLUE"},
+    {"slots": {}, "bins": {"BIN_1": ["BOLT"]}},
+], ids=["gripper", "bins"])
+def test_an_unknown_part_anywhere_in_a_cell_state_is_found(state):
+    capability = load_capability(EXAMPLE_CAPABILITY)
+    log = make_log()
+    log.event("run_end", outcome="done", reason="", final_state=state)
+    with pytest.raises(ValueError, match="another cell"):
+        compute_measures([log], TASKS, capability)
+
+
+def test_a_not_run_log_of_another_cell_is_found_by_its_start_state():
+    capability = load_capability(EXAMPLE_CAPABILITY)
+    log = make_log(initial_state={"slots": {"SLOT_1": ["SPACER_BLUE"]}, "bins": None, "return": "x"})
+    with pytest.raises(ValueError, match=r"SPACER_BLUE\)"):
+        compute_measures([log], TASKS, capability)
+
+
+def test_a_log_of_the_same_cell_is_scored_as_before():
+    capability = load_capability(EXAMPLE_CAPABILITY)
+    assert compute_measures([finish(make_log())], TASKS, capability)["runs"][0]["status"] == "done"
+
+
+def test_a_letter_log_scored_against_the_brick_capability_is_refused(tmp_path):
+    # The study runs the letter cell by default, while evaluate.py without --capability still uses the bricks.
+    start = _letter_start(load_capability(LETTER_CAPABILITY))
+    log = make_log("letters", initial_state=start)
+    log.event("run_end", outcome="done", reason="", final_state=start)
+    with pytest.raises(ValueError, match=r"(?s)another cell.*Run letters \(LETTER_G, LETTER_I, LETTER_N"):
+        compute_measures([log], TASKS, KITTING)
+    path = tmp_path / "letters.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in log.records), encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"(?s)Cannot evaluate: 1 log holds .*letters.jsonl \(LETTER_G"):
+        main([str(path)], out=lambda text: None)
+
+
+def test_the_message_names_five_logs_of_another_cell_and_counts_the_rest():
+    logs = [finish(make_log(f"old-{number}")) for number in range(1, 7)]
+    with pytest.raises(ValueError) as refused:
+        compute_measures(logs, TASKS, load_capability(LETTER_CAPABILITY))
+    message = str(refused.value)
+    assert message.startswith("6 logs hold")
+    assert [f"Run old-{number} (" in message for number in range(1, 7)] == [True] * 5 + [False]
+    assert message.endswith("\nand 1 more")
+
+
+def test_a_log_of_another_cell_without_a_run_start_is_named_by_a_question_mark():
+    records = [{"event": "run_end", "outcome": "done", "final_state": {"slots": {"SLOT_1": ["SPACER_BLUE"]}}}]
+    with pytest.raises(ValueError, match=r"Run \? \(SPACER_BLUE\)"):
+        compute_measures([records], TASKS, KITTING)

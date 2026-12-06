@@ -1,4 +1,4 @@
-"""The letter cell in RoboDK: fixed code for the robot side (proposal).
+"""The letter cell in RoboDK: fixed code for the robot side (DD27).
 
 Moved from the letter sorting demo of 23 November 2026 (outside the repository).
 Letter tiles stand on preset positions: a tray with TRAY_1 to TRAY_n, where the tiles
@@ -9,9 +9,9 @@ robodk/Letter_Sort_M0609.rdk, so they are preset (no camera, as asked on 23 Nove
 2026), and they can be re-taught by moving a target in RoboDK. The robot is the
 Doosan M0609 with the OnRobot 2FG7.
 
-The Design Document plans RoboDK only as a Could item (FR14, DD9) next to the simulated
-cell of Chapter 12. The clients' request of 23 November 2026 makes it the demo, so the
-letter cell is a proposal until the Design Document records it.
+After the clients' request of 23 November 2026, DD27 makes this letter cell the main use
+case and running checked plans in RoboDK a Must (FR14), next to the simulated cell of
+Chapter 12. Choices the Design Document does not settle are marked as a proposal.
 
 Only two robot calls exist, both with names, never coordinates:
     pick(piece, position)     place(piece, position)
