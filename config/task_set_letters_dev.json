@@ -1,7 +1,7 @@
 {
   "L-01": {
     "order_id": "L-01",
-    "kit_id": "",
+    "kit_id": "RING",
     "text": "Spell the word RING in the kit.",
     "target": {
       "TRAY_1": [
@@ -108,7 +108,7 @@
   },
   "L-02": {
     "order_id": "L-02",
-    "kit_id": "",
+    "kit_id": "SORT",
     "text": "Spell the word SORT in the kit.",
     "target": {
       "TRAY_1": [
@@ -215,7 +215,7 @@
   },
   "L-03": {
     "order_id": "L-03",
-    "kit_id": "",
+    "kit_id": "STING",
     "text": "Spell the word STING in the kit.",
     "target": {
       "TRAY_1": [
@@ -536,7 +536,7 @@
   },
   "L-06": {
     "order_id": "L-06",
-    "kit_id": "",
+    "kit_id": "GRIN",
     "text": "Spell the word GRIN in the kit.",
     "target": {
       "TRAY_1": [

@@ -68,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ssm3 import planner as planner_module
-from ssm3.baseline import RECIPE_FILE, load_recipes, order_target, plan_from_order
+from ssm3.baseline import RECIPE_FILE, load_recipes, order_target, plan_from_order, target_problem
 from ssm3.capability import load_capability
 from ssm3.cell import SimulatedCell
 from ssm3.checker import rule_override, tray_shape_problem
@@ -357,7 +357,7 @@ def main(argv=None, out=print, sleep=time.sleep):
     parser = argparse.ArgumentParser(description="Run every task with the baseline, open loop and closed loop")
     parser.add_argument("--tasks", default=str(DEFAULT_TASKS), help="task file in the format of DD23")
     parser.add_argument("--capability", default=str(DEFAULT_CAPABILITY), help="capability file")
-    parser.add_argument("--recipes", default=str(RECIPE_FILE), help="recipe table of DD24, for kit tasks")
+    parser.add_argument("--recipes", help="recipe table of DD24 for kit tasks (the default is used when it fits)")
     parser.add_argument("--initial-states", help="JSON file of start states by order ID, for tasks without one")
     parser.add_argument("--approaches", nargs="+", choices=("baseline", "open", "closed"),
                         default=["baseline", "open", "closed"],
@@ -381,7 +381,13 @@ def main(argv=None, out=print, sleep=time.sleep):
         raise SystemExit("--reps must be at least 1")
 
     capability = load_capability(args.capability)
-    recipes = load_recipes(args.recipes, capability)
+    if args.recipes:
+        recipes = load_recipes(args.recipes, capability)
+    else:
+        # The default brick recipes do not fit the letter cell. Words come from the word table.
+        recipes = load_recipes(RECIPE_FILE)
+        if any(target_problem(target, capability) for target in recipes.values()):
+            recipes = {}
     initial_states = None
     if args.initial_states:
         initial_states = json.loads(Path(args.initial_states).read_text(encoding="utf-8"))

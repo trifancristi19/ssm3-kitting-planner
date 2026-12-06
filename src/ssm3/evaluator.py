@@ -886,8 +886,8 @@ def _recipes_for(capability, recipes_path=None):
 
     Without --recipes, config/recipe_table.json is used only when every recipe in it fits this capability
     (such as the brick cell), so another cell like the letter cell never fails trying to validate brick
-    recipes. If a task in another cell names a kit_id without --recipes, orders.load_tasks reports that the
-    kit_id needs a recipe table.
+    recipes. The loader accepts word IDs from the word table in the letter cell. Other kit IDs still
+    need a recipe table.
     """
     if recipes_path:
         return load_recipes(recipes_path, capability)

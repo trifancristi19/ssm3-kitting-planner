@@ -1,7 +1,7 @@
 {
   "L-07": {
     "order_id": "L-07",
-    "kit_id": "",
+    "kit_id": "STORING",
     "text": "Spell the word STORING in the kit.",
     "target": {
       "TRAY_1": [],
@@ -108,7 +108,7 @@
   },
   "L-08": {
     "order_id": "L-08",
-    "kit_id": "",
+    "kit_id": "GRIN",
     "text": "Change RING into GRIN in the kit.",
     "target": {
       "TRAY_1": [
@@ -433,7 +433,7 @@
   },
   "L-15": {
     "order_id": "L-15",
-    "kit_id": "",
+    "kit_id": "SNORT",
     "text": "Spell the word SNORT in the kit.",
     "target": {
       "TRAY_1": [
