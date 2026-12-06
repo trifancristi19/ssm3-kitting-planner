@@ -452,3 +452,81 @@ def test_the_command_line_refuses_unknown_tasks_zero_repetitions_and_a_used_fold
     with pytest.raises(SystemExit, match="new log folder"):
         study.main(["--no-llm", "--reps", "1", "--only", "EX-PLAN-01", "--log-dir", str(tmp_path)],
                    out=lambda line: None)
+
+# Letter tasks (DD22, DD23 and DD25)
+
+def test_letter_task_sets_run_with_every_approach(tmp_path):
+    capability = load_capability(
+        ROOT / "config" / "capability_letters.json"
+    )
+
+    development = load_tasks(
+        ROOT / "config" / "task_set_letters_dev.json",
+        capability,
+    )
+
+    evaluation = load_tasks(
+        ROOT / "config" / "task_set_letters_eval.json",
+        capability,
+    )
+
+    # The task sets and their 10/5 split are proposals
+    # to confirm at the design review.
+    assert not development.keys() & evaluation.keys()
+
+    tasks = development | evaluation
+    assert len(tasks) == 15
+
+    model = FakeModel(tasks, capability)
+
+    manifest = run(
+        tasks,
+        capability,
+        tmp_path,
+        model,
+        reps=1,
+        approaches=study.APPROACHES,
+        conditions=("default",),
+        cases=("clean",),
+    )
+
+    assert len(manifest) == 45
+
+    assert {
+        (entry["order_id"], entry["approach"])
+        for entry in manifest
+    } == {
+        (order_id, approach)
+        for order_id in tasks
+        for approach in study.APPROACHES
+    }
+
+    for entry in manifest:
+        task = tasks[entry["order_id"]]
+        outcome = task["expected_outcome"]
+
+        expected = "refused" if outcome == "refuse" else "done"
+
+        assert entry["status"] == "done", entry
+        assert entry["outcome"] == expected, entry
+
+        records = read_log(entry["logs"][0])
+        final = records[-1]["final_state"]
+
+        assert final["slots"] == task["expected_tray"]["slots"], entry
+        assert final["return"] == task["expected_tray"]["return"], entry
+
+        interventions = [
+            record for record in records
+            if record["event"] == "intervention"
+        ]
+
+        if outcome == "ask" and entry["approach"] != "baseline":
+            assert len(interventions) == 1, entry
+            assert interventions[0]["source"] == "order check"
+            assert interventions[0]["answer"] == task["operator_answers"][0]
+        else:
+            assert not interventions, entry
+
+        if outcome == "refuse":
+            assert final["slots"] == task["initial_state"]["slots"], entry

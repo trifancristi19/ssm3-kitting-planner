@@ -711,7 +711,7 @@
       "return": []
     },
     "operator_answers": [
-      "LETTER_G"
+      "G"
     ],
     "initial_state": {
       "bins": {},
@@ -820,7 +820,7 @@
       "return": []
     },
     "operator_answers": [
-      "LETTER_I"
+      "I"
     ],
     "initial_state": {
       "bins": {},

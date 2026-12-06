@@ -283,7 +283,7 @@
       "return": []
     },
     "operator_answers": [
-      "LETTER_R"
+      "R"
     ],
     "initial_state": {
       "bins": {},
@@ -325,7 +325,7 @@
   "L-14": {
     "order_id": "L-14",
     "kit_id": "",
-    "text": "Move the R tile from KIT_1 to TRAY_7. Leave KIT_1 unchanged.",
+    "text": "Move the R tile from KIT_1 to TRAY_7.",
     "target": {
       "TRAY_1": [
         "LETTER_S"
