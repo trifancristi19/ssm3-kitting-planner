@@ -288,7 +288,7 @@ def call_problem(function, piece, position, at, holding):
 
 
 def collision_pairs(at, holding, near=None, loose=()):
-    """The pairs RoboDK checks for a collision during the next move of the letter cell (proposal).
+    """The pairs RoboDK checks for a collision during the next move of the letter cell (DD51).
 
     The moving parts are "arm" (the links of the M0609 that move), "gripper" (the 2FG7 and its
     tool) and the tile in the gripper. The obstacles are the "Table", the pad of every position
@@ -310,7 +310,7 @@ def collision_pairs(at, holding, near=None, loose=()):
 
 
 def robot_pairs(links):
-    """The pairs of the robot itself that RoboDK checks for a collision (proposal).
+    """The pairs of the robot itself that RoboDK checks for a collision (DD51).
 
     links is the number of links of the M0609, its base (link 0) included. Two links that are not
     neighbours are checked against each other, so an odd arm pose that folds the arm onto itself
@@ -323,14 +323,16 @@ def robot_pairs(links):
 
 def ik_seed(x, y):
     """The arm pose in degrees from which the RoboDK cell solves the move to a position at x, y mm
-    from the robot base (proposal): the base turned towards the position, the elbow up as in the tray row,
+    from the robot base (DD51): the base turned towards the position, the elbow up as in the tray row,
     and the last joint at 180 degrees plus that turn, which gripping straight down needs.
 
     Given only the tool pose, RoboDK chose an arm turned the other way for TRAY_4 on 7 December
     2026 (base at -166 degrees), and the arm swung through the table. The home pose has the last
     joint at 0, so the solution nearest home is that wrong arm for every position on the right of
     the middle for the operator. With this seed all 14 positions of the 7-letter station got the
-    same elbow-up arm (checked in RoboDK).
+    same elbow-up arm (checked in RoboDK), with joint 6 between 150.1 and 208.4 degrees. RoboDK's
+    model of the M0609 allows plus or minus 360 degrees for joint 6, so a station built for 8 letters,
+    where the seed gives about 213 degrees at the outer tray positions, fits too.
     """
     turn = math.degrees(math.atan2(y, x))
     return [turn, 20.0, 95.0, 0.0, 65.0, 180.0 + turn]
@@ -362,11 +364,12 @@ def _comment(text):
     return "".join(ch for ch in " ".join(str(text).split()) if ch.isprintable())
 
 
-def program_text(plan, order, kit=None, when=None, src=SRC):
+def program_text(plan, order, kit=None, when=None, src=SRC, collisions=True):
     """The Python program for a plan, as text. The plan must be checked first (write_program does that).
 
     order is the operator's order in plain words, kit the word the kit will read, when
-    the time of writing and src the folder with the ssm3 package.
+    the time of writing and src the folder with the ssm3 package. With collisions False the
+    program runs without RoboDK's collision check (scripts/robodk_run.py --no-collisions).
     """
     lines = robot_calls(plan)
     when = when or datetime.now()
@@ -385,7 +388,7 @@ def program_text(plan, order, kit=None, when=None, src=SRC):
         f"# Written: {when:%d %B %Y %H:%M}",
         f"# Checked plan: {len(plan)} steps, {calls} robot calls."
         + (f" The kit will read: {_comment(kit)}" if kit is not None else ""),
-    ]
+    ] + ([] if collisions else ["# Collision checking: off (--no-collisions)"])
     return "\n".join([
         '"""Robot program for the RoboDK letter cell, written by ssm3.robodk_program.',
         "",
@@ -405,7 +408,7 @@ def program_text(plan, order, kit=None, when=None, src=SRC):
         *listed,
         "]",
         "",
-        "cell = connect()",
+        "cell = connect()" if collisions else "cell = connect(collisions=False)",
         "problem = first_problem(CALLS, cell.at, cell.holding)",
         "if problem:",
         '    print(f"Not run, call {problem[0]} does not fit the station: {problem[1]}")',
@@ -421,14 +424,15 @@ def program_text(plan, order, kit=None, when=None, src=SRC):
     ])
 
 
-def write_program(plan, state, capability, order, *, protected=(), target=None, folder=None, when=None):
+def write_program(plan, state, capability, order, *, protected=(), target=None, folder=None, when=None,
+                  collisions=True):
     """Check the plan again, then write it as a program. Returns the path of the program.
 
     The checker runs here on the state the plan is for, whatever the caller checked
     before (DD5). Raises PlanRefused when the checker does not answer "run", the plan
     has a step the letter cell cannot do or the plan ends with a tile in the gripper (a
     robot program never ends holding a tile, also without a target, proposal). Nothing
-    is written then. A program never overwrites an earlier one.
+    is written then. A program never overwrites an earlier one. collisions: see program_text.
     """
     verdict = check(plan, state, capability, protected, target=target)
     if verdict["verdict"] != "run":
@@ -440,7 +444,7 @@ def write_program(plan, state, capability, order, *, protected=(), target=None, 
         raise PlanRefused(f"the plan ends with {final['gripper']} still in the gripper")
     kit = kit_word(final["slots"]) if any(name.startswith("KIT_") for name in final["slots"]) else None
     when = when or datetime.now()
-    text = program_text(plan, order, kit=kit, when=when)
+    text = program_text(plan, order, kit=kit, when=when, collisions=collisions)
     folder = Path(folder) if folder else PROGRAM_FOLDER
     folder.mkdir(parents=True, exist_ok=True)
     for count in range(1, 1000):

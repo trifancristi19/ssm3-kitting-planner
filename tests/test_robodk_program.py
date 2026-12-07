@@ -129,7 +129,7 @@ class FakeCell:
 def fake_cell_module(cell, monkeypatch):
     fake = types.ModuleType("ssm3.robodk_cell")
     fake.CellError = FakeCellError
-    fake.connect = lambda: cell
+    fake.connect = lambda **options: cell
     monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", fake)
 
 
@@ -463,7 +463,8 @@ def test_the_seed_is_the_elbow_up_arm_turned_towards_every_position_in_front_of_
 
 
 def test_the_wrist_turns_smoothly_along_the_seven_positions_of_a_row():
-    # The 7-letter station (positions 80 mm apart). A station built for 8 letters reaches about 213.
+    # The 7-letter station (positions 80 mm apart). A station built for 8 letters reaches about 213, within
+    # the limit of plus or minus 360 degrees that RoboDK's model of the M0609 gives joint 6 (read on 7 December 2026).
     wrists = [ik_seed(430.0, y)[5] for y in (-240.0, -160.0, -80.0, 0.0, 80.0, 160.0, 240.0)]
     assert wrists == sorted(wrists)
     assert 150 < wrists[0] and wrists[-1] < 210
@@ -596,6 +597,20 @@ def test_run_script_dry_run_writes_and_shows_the_program(tmp_path, monkeypatch, 
     assert "# Order: Sort the letters" in out
     assert "The kit will read: ACT" in out
     assert len(list((tmp_path / "programs").iterdir())) == 1
+
+
+def test_run_script_no_collisions_also_works_for_a_plan_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    cell, calls = FakeCell(AT), []
+    fake_cell_module(cell, monkeypatch)
+    sys.modules["ssm3.robodk_cell"].connect = lambda **options: calls.append(options) or cell
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"order": "Sort the letters", "plan": SORT, "target": SORT_TARGET}), encoding="utf-8")
+    assert load_run_script().main(["--plan", str(plan), "--from-station", "--dry-run", "--no-collisions"]) == 0
+    assert calls == [{"collisions": False}]
+    out = capsys.readouterr().out
+    assert "cell = connect(collisions=False)" in out
+    assert "# Collision checking: off (--no-collisions)" in out
 
 
 @pytest.mark.parametrize("content", [{"steps": []}, "just text", 7])
@@ -801,7 +816,7 @@ def order_script(tmp_path, monkeypatch):
     connects = []
     fake = types.ModuleType("ssm3.robodk_cell")
     fake.CellError = FakeCellError
-    fake.connect = lambda: connects.append(1) or cell
+    fake.connect = lambda **options: connects.append(options) or cell
     monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", fake)
     script = load_run_script()
     monkeypatch.setattr(script, "LOG_FOLDER", tmp_path / "logs")
@@ -838,6 +853,21 @@ def test_run_script_plans_an_order_and_runs_its_program(order_script, capsys):
     logs = list((order_script.fake.tmp / "logs").iterdir())
     assert len(logs) == 1 and logs[0].name.startswith("robodk-")
     assert order_script.fake.planner.calls[0]["text"] == ORDER
+
+
+def test_run_script_checks_collisions_by_default(order_script, capsys):
+    assert order_script.main(["--order", ORDER, "--dry-run"]) == 0
+    assert order_script.fake.connects and all(options == {"collisions": True} for options in order_script.fake.connects)
+    out = capsys.readouterr().out
+    assert "cell = connect()" in out and "Collision checking: off" not in out
+
+
+def test_run_script_no_collisions_switches_the_check_off_for_the_run_and_its_program(order_script, capsys):
+    assert order_script.main(["--order", ORDER, "--dry-run", "--no-collisions"]) == 0
+    assert all(options == {"collisions": False} for options in order_script.fake.connects)
+    out = capsys.readouterr().out
+    assert "cell = connect(collisions=False)" in out
+    assert "# Collision checking: off (--no-collisions)" in out
 
 
 def test_run_script_logs_the_model_and_the_executor(order_script):
@@ -897,6 +927,12 @@ def test_run_script_types_orders_one_after_another_and_reads_the_station_again(o
     assert len(order_script.fake.planner.calls) == 2
     assert len(order_script.fake.connects) == 2  # read again before the second order
     assert len(list((order_script.fake.tmp / "programs").iterdir())) == 2
+
+
+def test_run_script_keeps_the_collision_check_off_when_it_reads_the_station_again(order_script, monkeypatch):
+    typed(monkeypatch, ORDER, ORDER, "")
+    assert order_script.main(["--dry-run", "--no-collisions"]) == 0
+    assert order_script.fake.connects == [{"collisions": False}, {"collisions": False}]
 
 
 def test_run_script_stops_typing_orders_when_the_input_ends(order_script, monkeypatch):

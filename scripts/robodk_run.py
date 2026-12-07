@@ -22,6 +22,10 @@ log gives the steps that ran with success, so a run of the simulated cell can be
 in RoboDK. A log with an injected drop_part or move_part failure is refused, because that
 failure moved a tile outside the plan. A refused file needs no RoboDK.
 
+RoboDK checks every move for a collision (ssm3.robodk_cell). --no-collisions switches that
+off for the run and its program, for example for a station whose table or pads have other
+names, which the collision check refuses.
+
 Everything is checked against config/capability_letters.json, the capability file of the
 letter cell (DD27, Chapter 6), unless --capability names another file. A station built for
 another word (cd src; python -m ssm3.robodk_cell --build --source path/to/station.rdk
@@ -129,14 +133,15 @@ def run_plan(args, capability):
     from ssm3.robodk_cell import CellError, connect
 
     try:
-        cell = connect()
+        cell = connect(collisions=not args.no_collisions)
     except CellError as error:
         sys.exit(f"RoboDK: {error}")
     if capability is None:
         capability = capability_from_station(cell.at, cell.holding)
     try:
         state = state_from_station(cell.at, cell.holding, capability)
-        path = write_program(plan, state, capability, order, protected=args.protected, target=target)
+        path = write_program(plan, state, capability, order, protected=args.protected, target=target,
+                             collisions=not args.no_collisions)
     except PlanRefused as error:
         hint = "" if args.from_station else " (for a station built for another word, add --from-station)"
         sys.exit(f"Not run: {error}{hint}")
@@ -162,7 +167,8 @@ def run_one_order(text, number, cell, capability, planner, settings, args):
             print("Nothing to run: the order needed no move of the robot.")
             return 0
         print(f"Planned and checked: {len(plan)} steps in {summary['planner_calls']} planner call(s).")
-        path = write_program(plan, state, capability, text, protected=args.protected, target=target)
+        path = write_program(plan, state, capability, text, protected=args.protected, target=target,
+                             collisions=not args.no_collisions)
     except PlanRefused as error:
         hint = "" if args.from_station else " (for a station built for another word, add --from-station)"
         print(f"Not run: {error}{hint}")
@@ -200,10 +206,10 @@ def run_orders(args, capability):
     from ssm3 import robodk_cell as station  # imports robodk, so only once the files and the key are there
 
     try:
-        cell = station.connect()
+        cell = station.connect(collisions=not args.no_collisions)
         if args.shuffle:
             station.shuffle(cell.rdk)
-            cell = station.connect()
+            cell = station.connect(collisions=not args.no_collisions)
     except station.CellError as error:
         sys.exit(f"RoboDK: {error}")
     print(f"Model: {settings['model']} on {planner_module.provider_name(settings)} | kit reads now: "
@@ -219,7 +225,7 @@ def run_orders(args, capability):
         number += 1
         if number > 1:
             try:
-                cell = station.connect()  # the program changed the station, so read it again
+                cell = station.connect(collisions=not args.no_collisions)  # the program changed the station
             except station.CellError as error:
                 print(f"RoboDK: {error}")
                 continue
@@ -248,6 +254,9 @@ def main(argv=None):
     parser.add_argument("--protected", nargs="*", default=[], help="positions the plan may not change")
     parser.add_argument("--dry-run", action="store_true", help="write and show the program, but do not run it")
     parser.add_argument("--confirm", action="store_true", help="ask before the program runs in RoboDK")
+    parser.add_argument("--no-collisions", action="store_true",
+                        help="switch RoboDK's collision check off, for example for a station whose parts have "
+                             "other names")
     args = parser.parse_args(argv)
     if args.order is not None and not args.order.strip():
         parser.error("--order needs the order in words")
