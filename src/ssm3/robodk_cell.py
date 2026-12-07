@@ -35,7 +35,7 @@ from itertools import combinations
 from pathlib import Path
 
 from robodk import robolink, robomath
-from ssm3.robodk_program import call_problem, collision_pairs, ik_seed, kit_word
+from ssm3.robodk_program import call_problem, collision_pairs, ik_seed, kit_word, robot_pairs
 
 STATION_FILE = Path(__file__).resolve().parents[2] / "robodk" / "Letter_Sort_M0609.rdk"
 STATION_NAME = "Letter Sort M0609"
@@ -230,16 +230,18 @@ class Cell:
     # Collisions
 
     def _collision_parts(self):
-        """Every part with a shape, as (name in collision_pairs, item, link id). Link 0 of a robot is its base."""
-        objects = [(item.Name(), item, 0) for item in station_items(self.rdk, robolink.ITEM_TYPE_OBJECT)
+        """Every part with a shape, as (its names in collision_pairs and robot_pairs, item, link id).
+        Link 0 of a robot is its base."""
+        objects = [({item.Name()}, item, 0) for item in station_items(self.rdk, robolink.ITEM_TYPE_OBJECT)
                    if item.Name() == "Table" or item.Name().startswith(("Pad_", "LETTER_"))]
         if not objects:
             raise CellError("the station has no table, pads or tiles")
         links = self._links(self.robot, objects[0][1])
-        parts = [("arm base", self.robot, 0)] + [("arm", self.robot, link) for link in links[1:]]
+        self._arm_links = len(links)
+        parts = [({"arm" if link else "arm base", f"arm_{link}"}, self.robot, link) for link in links]
         if self.gripper:
-            parts += [("gripper", self.gripper, link) for link in self._links(self.gripper, objects[0][1])]
-        return parts + [("gripper", self.tool, 0)] + objects
+            parts += [({"gripper"}, self.gripper, link) for link in self._links(self.gripper, objects[0][1])]
+        return parts + [({"gripper"}, self.tool, 0)] + objects
 
     def _links(self, robot, other):
         """The link ids RoboDK accepts for robot, 0 being its base. The 2FG7 has three (body and two
@@ -256,12 +258,18 @@ class Cell:
             return
         on_positions = set(self.at.values()) | {self.holding}
         loose = [name for name in self.pieces if name not in on_positions]
-        wanted = collision_pairs(self.at, self.holding, near, loose=loose)
+        wanted = collision_pairs(self.at, self.holding, near, loose=loose) | robot_pairs(self._arm_links)
         if wanted == self._watched:
             return
+        known = set().union(*(names for names, _, _ in self._parts))
+        missing = sorted({name for pair in wanted for name in pair} - known)
+        if missing:
+            # A pair whose part has another name in the station would stay unchecked without a word.
+            raise CellError(f"the station has no part named {', '.join(missing)}, so it cannot be checked "
+                            "for collisions")
         states, first, second, first_links, second_links = [], [], [], [], []
-        for (name_a, item_a, link_a), (name_b, item_b, link_b) in combinations(self._parts, 2):
-            on = (name_a, name_b) in wanted or (name_b, name_a) in wanted
+        for (names_a, item_a, link_a), (names_b, item_b, link_b) in combinations(self._parts, 2):
+            on = any((a, b) in wanted or (b, a) in wanted for a in names_a for b in names_b)
             states.append(robolink.COLLISION_ON if on else robolink.COLLISION_OFF)
             first.append(item_a)
             second.append(item_b)
@@ -270,9 +278,9 @@ class Cell:
         self.rdk.setCollisionActivePairList(states, first, second, first_links, second_links)
         self._watched = wanted
 
-    def _part_name(self, item):
+    def _part_name(self, item, link=0):
         if item == self.robot:
-            return "the arm"
+            return f"the arm (link {link})" if link else "the arm base"
         if item in (self.gripper, self.tool):
             return "the gripper"
         return item.Name()
@@ -286,9 +294,10 @@ class Cell:
             pairs = self.rdk.CollisionPairs()
         except Exception:  # noqa: BLE001 - the names only make the message clearer
             pairs = []
-        hits = sorted({" with ".join(sorted((self._part_name(a), self._part_name(b)))) for a, b, *_ in pairs})
-        return CellError(f"collision of {', '.join(hits) or 'the robot'}. RoboDK stopped the robot where it hit, "
-                         "so a tile may still be on the tool")
+        hits = sorted({" with ".join(sorted((self._part_name(a, link_a), self._part_name(b, link_b))))
+                       for a, b, link_a, link_b in pairs})
+        held = f", with {self.holding} still on the tool" if self.holding else ""
+        return CellError(f"collision of {', '.join(hits) or 'the robot'}. RoboDK stopped the robot where it hit{held}")
 
     # Motion
 
@@ -368,7 +377,8 @@ class Cell:
 
     def home(self):
         """Move home. After a collision the robot stays where it hit, so the collision can be seen.
-        A collision on the way home ends the program with exit code 1, because the run did not finish."""
+        A collision on the way home ends the program with exit code 1, because the run did not finish
+        (both proposals)."""
         if self.collided:
             print("The robot stays where it hit in RoboDK. The next run moves it home first.")
             return

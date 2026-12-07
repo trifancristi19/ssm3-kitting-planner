@@ -293,12 +293,13 @@ def collision_pairs(at, holding, near=None, loose=()):
     The moving parts are "arm" (the links of the M0609 that move), "gripper" (the 2FG7 and its
     tool) and the tile in the gripper. The obstacles are the "Table", the pad of every position
     (Pad_<position>), every tile on a position and every loose tile (one that stands on no
-    position, such as a tile moved by hand). A pair is (moving part, obstacle).
+    position, such as a tile moved by hand). A pair is (moving part, obstacle). The robot
+    against itself is robot_pairs.
 
-    Contacts that belong to the work are not pairs: the gripper on its own arm, a tile on its pad,
-    a pad on the table and the held tile in the gripper. near is the position the gripper goes
-    straight down to or up from. There the gripper and the held tile touch the pad and the tile of
-    that position, so those pairs are left out during that move. The arm is still checked there.
+    Contacts that belong to the work are not pairs: a tile on its pad, a pad on the table and the
+    held tile in the gripper. near is the position the gripper goes straight down to or up from.
+    There the gripper and the held tile touch the pad and the tile of that position, so those
+    pairs are left out during that move. The arm is still checked there.
     """
     movers = ["arm", "gripper"] + ([holding] if holding else [])
     tiles = {tile for tile in at.values() if tile} | set(loose)
@@ -308,9 +309,21 @@ def collision_pairs(at, holding, near=None, loose=()):
             if mover == "arm" or obstacle not in touched}
 
 
+def robot_pairs(links):
+    """The pairs of the robot itself that RoboDK checks for a collision (proposal).
+
+    links is the number of links of the M0609, its base (link 0) included. Two links that are not
+    neighbours are checked against each other, so an odd arm pose that folds the arm onto itself
+    stops the robot. The gripper is checked against every link except the last two, the wrist and
+    the flange it is mounted on, which it touches by design. The names are arm_<link> and "gripper".
+    """
+    pairs = {(f"arm_{a}", f"arm_{b}") for a in range(links) for b in range(a + 2, links)}
+    return pairs | {("gripper", f"arm_{link}") for link in range(links - 2)}
+
+
 def ik_seed(x, y):
     """The arm pose in degrees from which the RoboDK cell solves the move to a position at x, y mm
-    from the robot base: the base turned towards the position, the elbow up as in the tray row,
+    from the robot base (proposal): the base turned towards the position, the elbow up as in the tray row,
     and the last joint at 180 degrees plus that turn, which gripping straight down needs.
 
     Given only the tool pose, RoboDK chose an arm turned the other way for TRAY_4 on 7 December

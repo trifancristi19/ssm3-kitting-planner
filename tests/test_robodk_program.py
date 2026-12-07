@@ -34,6 +34,7 @@ from ssm3.robodk_program import (
     plan_order,
     program_text,
     robot_calls,
+    robot_pairs,
     run_program,
     state_from_station,
     write_program,
@@ -437,7 +438,7 @@ def test_a_loose_tile_is_an_obstacle_too():
     assert ("gripper", "LETTER_X") in collision_pairs(AT, None, near="TRAY_1", loose=["LETTER_X"])
 
 
-def test_contacts_of_the_robot_itself_are_never_pairs():
+def test_collision_pairs_leaves_the_robot_against_itself_to_robot_pairs():
     pairs = collision_pairs(AT | {"TRAY_2": None}, "LETTER_A", near="TRAY_2")
     movers = {"arm", "gripper", "LETTER_A"}
     assert not any(mover in movers and obstacle in movers for mover, obstacle in pairs)
@@ -452,15 +453,38 @@ def test_the_seed_turns_the_base_towards_the_position_and_the_wrist_with_it(y):
     assert (seed[0] < 0) == (y < 0)
 
 
-def test_the_seed_for_the_middle_position_is_not_the_arm_turned_the_other_way():
+@pytest.mark.parametrize("x", [430.0, 640.0])
+@pytest.mark.parametrize("y", [-320.0, -1.0, 0.0, 1.0, 320.0])
+def test_the_seed_is_the_elbow_up_arm_turned_towards_every_position_in_front_of_the_robot(x, y):
     # TRAY_4 at y = 0: RoboDK chose a base at -166 degrees there before the seed (7 December 2026)
-    assert ik_seed(430.0, 0.0) == [0.0, 20.0, 95.0, 0.0, 65.0, 180.0]
+    seed = ik_seed(x, y)
+    assert abs(seed[0]) < 90
+    assert seed[1:5] == [20.0, 95.0, 0.0, 65.0]
 
 
-def test_the_wrist_turns_smoothly_along_a_row():
+def test_the_wrist_turns_smoothly_along_the_seven_positions_of_a_row():
+    # The 7-letter station (positions 80 mm apart). A station built for 8 letters reaches about 213.
     wrists = [ik_seed(430.0, y)[5] for y in (-240.0, -160.0, -80.0, 0.0, 80.0, 160.0, 240.0)]
     assert wrists == sorted(wrists)
     assert 150 < wrists[0] and wrists[-1] < 210
+
+
+def test_two_links_that_are_neighbours_are_never_checked_against_each_other():
+    pairs = robot_pairs(7)
+    assert ("arm_2", "arm_3") not in pairs and ("arm_5", "arm_6") not in pairs
+    assert {("arm_0", "arm_2"), ("arm_1", "arm_5"), ("arm_4", "arm_6")} <= pairs
+
+
+def test_the_gripper_is_checked_against_the_arm_but_not_against_the_wrist_it_is_mounted_on():
+    pairs = robot_pairs(7)
+    assert {("gripper", f"arm_{link}") for link in range(5)} <= pairs
+    assert ("gripper", "arm_5") not in pairs and ("gripper", "arm_6") not in pairs
+    assert len(pairs) == 15 + 5  # 15 pairs of links that are not neighbours, and 5 links for the gripper
+
+
+def test_the_robot_pairs_name_only_the_arm_and_the_gripper():
+    names = {name for pair in robot_pairs(7) for name in pair}
+    assert names == {"gripper"} | {f"arm_{link}" for link in range(7)}
 
 
 # Repeating a run log
