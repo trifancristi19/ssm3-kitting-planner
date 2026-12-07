@@ -47,9 +47,10 @@ PIX = 8.0            # one pixel of the 5 x 5 letter in mm
 SPACING = 80.0       # distance between two positions in mm
 TRAY_X = 430.0       # row of the tray, in mm from the robot base
 KIT_X = 640.0        # row of the kit
-GRIP_Z = 36.0        # height of the gripper point above the table while holding a tile. The 2FG7 fingertips
-                     # reach about 33.5 mm below it and touched the table below 33 mm (measured 7 December
-                     # 2026), so at 36 they stay about 2.5 mm above the table and the pads
+GRIP_Z = 36.0        # height of the gripper point above the robot base while holding a tile. The 2FG7
+                     # fingertips reach 33.5 to 34 mm below it: they cleared the table top (z -1) at 33 and
+                     # touched it at 32.5 (measured 7 December 2026). At 36 they stay 2 to 2.5 mm above the
+                     # pads (top at z 0) and 3 to 3.5 mm above the table
 APPROACH = 120.0     # height above a position before going down
 CLOSED_ON_TILE = 19.0   # 2FG7 joint value where the fingers touch a tile (looked up in snapshots)
 YAW = 0.0            # turn of the gripper about its axis: 0 closes the fingers along x, away from the next tiles
@@ -165,7 +166,7 @@ class Cell:
     Writing a Doosan robot program through RoboDK's post processor did not work on 23 November
     2026 (it wrote no file), so this Cell only moves the robot in RoboDK.
 
-    With collisions on (the default, a proposal), RoboDK checks every move for a collision of
+    With collisions on (the default, DD51), RoboDK checks every move for a collision of
     the arm, the gripper or the held tile with the table, a pad or a tile, see
     robodk_program.collision_pairs. Contacts that belong to the work, such as the gripper on its
     own arm or a tile on its pad, are left out, so they do not stop the robot. A collision stops
@@ -378,7 +379,7 @@ class Cell:
     def home(self):
         """Move home. After a collision the robot stays where it hit, so the collision can be seen.
         A collision on the way home ends the program with exit code 1, because the run did not finish
-        (both proposals)."""
+        (both DD51, for the simulation only)."""
         if self.collided:
             print("The robot stays where it hit in RoboDK. The next run moves it home first.")
             return
