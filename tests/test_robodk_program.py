@@ -26,12 +26,15 @@ from ssm3.robodk_program import (
     accepted_target,
     call_problem,
     capability_from_station,
+    collision_pairs,
     first_problem,
+    ik_seed,
     kit_word,
     plan_from_log,
     plan_order,
     program_text,
     robot_calls,
+    robot_pairs,
     run_program,
     state_from_station,
     write_program,
@@ -293,7 +296,7 @@ def test_the_program_stops_and_goes_home_when_a_call_fails(state, capability, tm
     assert stop.value.code == 1
     assert stop.value.cell.done == SORT_CALLS[:2]
     assert not stop.value.cell.finished
-    assert "Stopped, the robot did not do this step: a position cannot be reached" in capsys.readouterr().out
+    assert "Stopped at this step, the robot did not finish it: a position cannot be reached" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("order", [
@@ -383,6 +386,105 @@ def test_first_problem_counts_robot_calls_only():
     assert first_problem(robot_calls(SORT), AT, None) is None
     moved = AT | {"TRAY_1": None, "KIT_2": "LETTER_C"}
     assert first_problem(robot_calls(SORT), moved, None) == (3, "LETTER_C is not on TRAY_1 (it holds nothing)")
+
+
+# The collision pairs of the RoboDK cell
+
+def test_on_the_way_the_arm_and_the_gripper_are_checked_against_everything_on_the_table():
+    pairs = collision_pairs(AT, None)
+    obstacles = {"Table", "Pad_TRAY_1", "Pad_TRAY_2", "Pad_TRAY_3", "Pad_KIT_1", "Pad_KIT_2", "Pad_KIT_3",
+                 "LETTER_C", "LETTER_A", "LETTER_T"}
+    assert pairs == {(mover, obstacle) for mover in ("arm", "gripper") for obstacle in obstacles}
+
+
+def test_going_down_to_pick_leaves_out_the_pad_and_the_tile_the_gripper_takes():
+    pairs = collision_pairs(AT, None, near="TRAY_1")
+    assert ("gripper", "Pad_TRAY_1") not in pairs
+    assert ("gripper", "LETTER_C") not in pairs
+    assert {("arm", "Pad_TRAY_1"), ("arm", "LETTER_C"), ("gripper", "Table"), ("gripper", "LETTER_A")} <= pairs
+
+
+def test_a_held_tile_moves_with_the_gripper_and_is_checked_against_the_rest():
+    picked = AT | {"TRAY_1": None}
+    pairs = collision_pairs(picked, "LETTER_C", near="TRAY_1")
+    assert ("LETTER_C", "Pad_TRAY_1") not in pairs
+    assert {("LETTER_C", "Table"), ("LETTER_C", "LETTER_A"), ("LETTER_C", "Pad_KIT_1")} <= pairs
+    assert not any("LETTER_C" == obstacle for _, obstacle in pairs)
+
+
+def test_going_down_to_place_leaves_out_only_the_pad_of_that_position():
+    picked = AT | {"TRAY_1": None}
+    pairs = collision_pairs(picked, "LETTER_C", near="KIT_1")
+    assert ("LETTER_C", "Pad_KIT_1") not in pairs
+    assert ("gripper", "Pad_KIT_1") not in pairs
+    assert {("arm", "Pad_KIT_1"), ("LETTER_C", "Pad_KIT_2"), ("gripper", "Pad_TRAY_1")} <= pairs
+
+
+def test_going_down_to_an_empty_position_leaves_out_only_its_pad():
+    assert collision_pairs(AT, None) - collision_pairs(AT, None, near="KIT_2") == {("gripper", "Pad_KIT_2")}
+
+
+def test_on_the_way_a_held_tile_is_checked_against_the_pad_it_came_from():
+    assert ("LETTER_C", "Pad_TRAY_1") in collision_pairs(AT | {"TRAY_1": None}, "LETTER_C")
+
+
+def test_a_cell_without_positions_checks_only_the_table():
+    assert collision_pairs({}, None) == {("arm", "Table"), ("gripper", "Table")}
+
+
+def test_a_loose_tile_is_an_obstacle_too():
+    pairs = collision_pairs(AT, None, loose=["LETTER_X"])
+    assert {("arm", "LETTER_X"), ("gripper", "LETTER_X")} <= pairs
+    assert ("gripper", "LETTER_X") in collision_pairs(AT, None, near="TRAY_1", loose=["LETTER_X"])
+
+
+def test_collision_pairs_leaves_the_robot_against_itself_to_robot_pairs():
+    pairs = collision_pairs(AT | {"TRAY_2": None}, "LETTER_A", near="TRAY_2")
+    movers = {"arm", "gripper", "LETTER_A"}
+    assert not any(mover in movers and obstacle in movers for mover, obstacle in pairs)
+
+
+# The arm pose of the RoboDK cell
+
+@pytest.mark.parametrize("y", [-240.0, -80.0, 0.0, 80.0, 240.0])
+def test_the_seed_turns_the_base_towards_the_position_and_the_wrist_with_it(y):
+    seed = ik_seed(430.0, y)
+    assert seed[5] - seed[0] == pytest.approx(180.0)
+    assert (seed[0] < 0) == (y < 0)
+
+
+@pytest.mark.parametrize("x", [430.0, 640.0])
+@pytest.mark.parametrize("y", [-320.0, -1.0, 0.0, 1.0, 320.0])
+def test_the_seed_is_the_elbow_up_arm_turned_towards_every_position_in_front_of_the_robot(x, y):
+    # TRAY_4 at y = 0: RoboDK chose a base at -166 degrees there before the seed (7 December 2026)
+    seed = ik_seed(x, y)
+    assert abs(seed[0]) < 90
+    assert seed[1:5] == [20.0, 95.0, 0.0, 65.0]
+
+
+def test_the_wrist_turns_smoothly_along_the_seven_positions_of_a_row():
+    # The 7-letter station (positions 80 mm apart). A station built for 8 letters reaches about 213.
+    wrists = [ik_seed(430.0, y)[5] for y in (-240.0, -160.0, -80.0, 0.0, 80.0, 160.0, 240.0)]
+    assert wrists == sorted(wrists)
+    assert 150 < wrists[0] and wrists[-1] < 210
+
+
+def test_two_links_that_are_neighbours_are_never_checked_against_each_other():
+    pairs = robot_pairs(7)
+    assert ("arm_2", "arm_3") not in pairs and ("arm_5", "arm_6") not in pairs
+    assert {("arm_0", "arm_2"), ("arm_1", "arm_5"), ("arm_4", "arm_6")} <= pairs
+
+
+def test_the_gripper_is_checked_against_the_arm_but_not_against_the_wrist_it_is_mounted_on():
+    pairs = robot_pairs(7)
+    assert {("gripper", f"arm_{link}") for link in range(5)} <= pairs
+    assert ("gripper", "arm_5") not in pairs and ("gripper", "arm_6") not in pairs
+    assert len(pairs) == 15 + 5  # 15 pairs of links that are not neighbours, and 5 links for the gripper
+
+
+def test_the_robot_pairs_name_only_the_arm_and_the_gripper():
+    names = {name for pair in robot_pairs(7) for name in pair}
+    assert names == {"gripper"} | {f"arm_{link}" for link in range(7)}
 
 
 # Repeating a run log

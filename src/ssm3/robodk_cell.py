@@ -31,10 +31,11 @@ import argparse
 import math
 import random
 import time
+from itertools import combinations
 from pathlib import Path
 
 from robodk import robolink, robomath
-from ssm3.robodk_program import call_problem, kit_word
+from ssm3.robodk_program import call_problem, collision_pairs, ik_seed, kit_word, robot_pairs
 
 STATION_FILE = Path(__file__).resolve().parents[2] / "robodk" / "Letter_Sort_M0609.rdk"
 STATION_NAME = "Letter Sort M0609"
@@ -46,7 +47,9 @@ PIX = 8.0            # one pixel of the 5 x 5 letter in mm
 SPACING = 80.0       # distance between two positions in mm
 TRAY_X = 430.0       # row of the tray, in mm from the robot base
 KIT_X = 640.0        # row of the kit
-GRIP_Z = 24.0        # height of the gripper point above the table while holding a tile
+GRIP_Z = 36.0        # height of the gripper point above the table while holding a tile. The 2FG7 fingertips
+                     # reach about 33.5 mm below it and touched the table below 33 mm (measured 7 December
+                     # 2026), so at 36 they stay about 2.5 mm above the table and the pads
 APPROACH = 120.0     # height above a position before going down
 CLOSED_ON_TILE = 19.0   # 2FG7 joint value where the fingers touch a tile (looked up in snapshots)
 YAW = 0.0            # turn of the gripper about its axis: 0 closes the fingers along x, away from the next tiles
@@ -152,7 +155,7 @@ def robot_and_base(rdk):
 
 
 class CellError(RuntimeError):
-    """A call that does not fit the cell. The robot does not move."""
+    """A call that does not fit the cell (the robot does not move), or a move that RoboDK stopped."""
 
 
 class Cell:
@@ -161,9 +164,17 @@ class Cell:
 
     Writing a Doosan robot program through RoboDK's post processor did not work on 23 November
     2026 (it wrote no file), so this Cell only moves the robot in RoboDK.
+
+    With collisions on (the default, a proposal), RoboDK checks every move for a collision of
+    the arm, the gripper or the held tile with the table, a pad or a tile, see
+    robodk_program.collision_pairs. Contacts that belong to the work, such as the gripper on its
+    own arm or a tile on its pad, are left out, so they do not stop the robot. A collision stops
+    the robot where it hit, the call ends with a CellError and the robot stays there, so it can
+    be seen. The first move of the next run takes it home first, so connecting alone (as for
+    --dry-run or before --confirm) never moves the robot.
     """
 
-    def __init__(self, rdk):
+    def __init__(self, rdk, collisions=True):
         self.rdk = rdk
         self.robot, self.base = robot_and_base(rdk)
         tools = [t for t in station_items(rdk, robolink.ITEM_TYPE_TOOL) if t.Parent() == self.robot]
@@ -184,6 +195,15 @@ class Cell:
         self.robot.setPoseFrame(self.base)
         self.robot.setPoseTool(self.tool)
         self.robot.setSpeed(300, 90)
+        self.collisions, self.collided, self.stuck, self._watched = collisions, False, False, None
+        if not collisions:
+            self.rdk.setCollisionActive(robolink.COLLISION_OFF)
+            return
+        self._parts = self._collision_parts()
+        self._watch()
+        self.rdk.setCollisionActive(robolink.COLLISION_ON)
+        # The robot may still stand where an earlier run hit something. The first move takes it home then.
+        self.stuck = bool(self.rdk.Collisions())
 
     # State
 
@@ -207,20 +227,114 @@ class Cell:
     def kit_word(self):
         return kit_word({pos: [tile] if tile else [] for pos, tile in self.at.items()})
 
+    # Collisions
+
+    def _collision_parts(self):
+        """Every part with a shape, as (its names in collision_pairs and robot_pairs, item, link id).
+        Link 0 of a robot is its base."""
+        objects = [({item.Name()}, item, 0) for item in station_items(self.rdk, robolink.ITEM_TYPE_OBJECT)
+                   if item.Name() == "Table" or item.Name().startswith(("Pad_", "LETTER_"))]
+        if not objects:
+            raise CellError("the station has no table, pads or tiles")
+        links = self._links(self.robot, objects[0][1])
+        self._arm_links = len(links)
+        parts = [({"arm" if link else "arm base", f"arm_{link}"}, self.robot, link) for link in links]
+        if self.gripper:
+            parts += [({"gripper"}, self.gripper, link) for link in self._links(self.gripper, objects[0][1])]
+        return parts + [({"gripper"}, self.tool, 0)] + objects
+
+    def _links(self, robot, other):
+        """The link ids RoboDK accepts for robot, 0 being its base. The 2FG7 has three (body and two
+        fingers) but only one joint, so the links are asked from RoboDK, not counted from the joints.
+        Asking switches the pair with other off, and _watch then sets every pair anyway."""
+        count = 0
+        while count < 20 and self.rdk.setCollisionActivePair(robolink.COLLISION_OFF, robot, other, count, 0):
+            count += 1
+        return list(range(count))
+
+    def _watch(self, near=None):
+        """Tell RoboDK which pairs to check during the next move. near: see robodk_program.collision_pairs."""
+        if not self.collisions:
+            return
+        on_positions = set(self.at.values()) | {self.holding}
+        loose = [name for name in self.pieces if name not in on_positions]
+        wanted = collision_pairs(self.at, self.holding, near, loose=loose) | robot_pairs(self._arm_links)
+        if wanted == self._watched:
+            return
+        known = set().union(*(names for names, _, _ in self._parts))
+        missing = sorted({name for pair in wanted for name in pair} - known)
+        if missing:
+            # A pair whose part has another name in the station would stay unchecked without a word.
+            raise CellError(f"the station has no part named {', '.join(missing)}, so it cannot be checked "
+                            "for collisions")
+        states, first, second, first_links, second_links = [], [], [], [], []
+        for (names_a, item_a, link_a), (names_b, item_b, link_b) in combinations(self._parts, 2):
+            on = any((a, b) in wanted or (b, a) in wanted for a in names_a for b in names_b)
+            states.append(robolink.COLLISION_ON if on else robolink.COLLISION_OFF)
+            first.append(item_a)
+            second.append(item_b)
+            first_links.append(link_a)
+            second_links.append(link_b)
+        self.rdk.setCollisionActivePairList(states, first, second, first_links, second_links)
+        self._watched = wanted
+
+    def _part_name(self, item, link=0):
+        if item == self.robot:
+            return f"the arm (link {link})" if link else "the arm base"
+        if item in (self.gripper, self.tool):
+            return "the gripper"
+        return item.Name()
+
+    def _stopped(self, error):
+        """The CellError for a move that RoboDK stopped."""
+        if "collision" not in str(error).lower():
+            return CellError(f"RoboDK stopped the robot ({error})")
+        self.collided = True
+        try:
+            pairs = self.rdk.CollisionPairs()
+        except Exception:  # noqa: BLE001 - the names only make the message clearer
+            pairs = []
+        hits = sorted({" with ".join(sorted((self._part_name(a, link_a), self._part_name(b, link_b))))
+                       for a, b, link_a, link_b in pairs})
+        held = f", with {self.holding} still on the tool" if self.holding else ""
+        return CellError(f"collision of {', '.join(hits) or 'the robot'}. RoboDK stopped the robot where it hit{held}")
+
     # Motion
 
     def _pose(self, position, height):
         x, y, _ = self.positions[position].Pose().Pos()
         return robomath.transl(x, y, height) * DOWN
 
+    def _unstick(self):
+        """Take the robot home without checks, when it still stands where an earlier run hit something."""
+        if self.stuck:
+            self.stuck = False
+            self.rdk.setCollisionActive(robolink.COLLISION_OFF)
+            self.robot.MoveJ(self.robot.JointsHome())
+            self.rdk.setCollisionActive(robolink.COLLISION_ON)
+
+    def _joints(self, pose):
+        """The arm pose for a tool pose above the table, solved from robodk_program.ik_seed."""
+        x, y = pose.Pos()[:2]
+        joints = self.robot.SolveIK(pose, ik_seed(x, y), self.robot.PoseTool(), self.robot.PoseFrame())
+        if len(joints.list()) < 6:
+            raise CellError("a position cannot be reached")
+        return joints
+
     def _move(self, pose, linear=False):
+        self._unstick()
         try:
-            self.robot.MoveL(pose) if linear else self.robot.MoveJ(pose)
+            if linear:
+                try:
+                    self.robot.MoveL(pose)
+                    return
+                except robolink.TargetReachError:
+                    pass
+            self.robot.MoveJ(self._joints(pose))
         except robolink.TargetReachError:
-            try:
-                self.robot.MoveJ(pose)
-            except robolink.TargetReachError:
-                raise CellError("a position cannot be reached") from None
+            raise CellError("a position cannot be reached") from None
+        except robolink.StoppedError as error:
+            raise self._stopped(error) from None
 
     def _grip(self, close):
         if self.gripper:
@@ -236,38 +350,56 @@ class Cell:
         self._check("pick", piece, position)
         print(f"  pick({piece}, {position})")
         self._grip(False)
+        self._watch()
         self._move(self._pose(position, GRIP_Z + APPROACH))
+        self._watch(position)
         self._move(self._pose(position, GRIP_Z), linear=True)
         self._grip(True)
         self.pieces[piece].setParentStatic(self.tool)
-        self._move(self._pose(position, GRIP_Z + APPROACH), linear=True)
         self.at[position], self.holding = None, piece
+        self._watch(position)
+        self._move(self._pose(position, GRIP_Z + APPROACH), linear=True)
 
     def place(self, piece, position):
         self._check("place", piece, position)
         print(f"  place({piece}, {position})")
+        self._watch()
         self._move(self._pose(position, GRIP_Z + APPROACH))
+        self._watch(position)
         self._move(self._pose(position, GRIP_Z), linear=True)
         self._grip(False)
         self.pieces[piece].setParentStatic(self.rdk.ActiveStation())
         x, y, _ = self.positions[position].Pose().Pos()      # set it down exactly on the preset spot
         self.pieces[piece].setPoseAbs(self.base.PoseAbs() * robomath.transl(x, y, 0))
-        self._move(self._pose(position, GRIP_Z + APPROACH), linear=True)
         self.at[position], self.holding = piece, None
+        self._watch(position)
+        self._move(self._pose(position, GRIP_Z + APPROACH), linear=True)
 
     def home(self):
-        self.robot.MoveJ(self.robot.JointsHome())
+        """Move home. After a collision the robot stays where it hit, so the collision can be seen.
+        A collision on the way home ends the program with exit code 1, because the run did not finish
+        (both proposals)."""
+        if self.collided:
+            print("The robot stays where it hit in RoboDK. The next run moves it home first.")
+            return
+        self._unstick()
+        self._watch()
+        try:
+            self.robot.MoveJ(self.robot.JointsHome())
+        except robolink.StoppedError as error:
+            print("Stopped on the way home:", self._stopped(error))
+            raise SystemExit(1) from None
 
     def finish(self):
         self.home()
         print("Kit reads:", self.kit_word())
 
 
-def connect(station=STATION_FILE):
+def connect(station=STATION_FILE, collisions=True):
     """Connect to RoboDK, open the letter station if needed and return the Cell."""
     rdk = robolink.Robolink()
     open_station(rdk, station)
-    return Cell(rdk)
+    return Cell(rdk, collisions)
 
 
 # Building and shuffling

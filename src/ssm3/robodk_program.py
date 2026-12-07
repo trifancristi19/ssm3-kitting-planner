@@ -30,6 +30,7 @@ cell in RoboDK the main use case and running checked plans in RoboDK a Must (FR1
 Choices the Design Document does not settle are marked as a proposal.
 """
 
+import math
 import re
 import subprocess
 import sys
@@ -286,6 +287,55 @@ def call_problem(function, piece, position, at, holding):
     return f"{function} is not a robot call"
 
 
+def collision_pairs(at, holding, near=None, loose=()):
+    """The pairs RoboDK checks for a collision during the next move of the letter cell (proposal).
+
+    The moving parts are "arm" (the links of the M0609 that move), "gripper" (the 2FG7 and its
+    tool) and the tile in the gripper. The obstacles are the "Table", the pad of every position
+    (Pad_<position>), every tile on a position and every loose tile (one that stands on no
+    position, such as a tile moved by hand). A pair is (moving part, obstacle). The robot
+    against itself is robot_pairs.
+
+    Contacts that belong to the work are not pairs: a tile on its pad, a pad on the table and the
+    held tile in the gripper. near is the position the gripper goes straight down to or up from.
+    There the gripper and the held tile touch the pad and the tile of that position, so those
+    pairs are left out during that move. The arm is still checked there.
+    """
+    movers = ["arm", "gripper"] + ([holding] if holding else [])
+    tiles = {tile for tile in at.values() if tile} | set(loose)
+    obstacles = ["Table"] + [f"Pad_{position}" for position in sorted(at)] + sorted(tiles - {holding})
+    touched = {f"Pad_{near}", at.get(near)} if near else set()
+    return {(mover, obstacle) for mover in movers for obstacle in obstacles
+            if mover == "arm" or obstacle not in touched}
+
+
+def robot_pairs(links):
+    """The pairs of the robot itself that RoboDK checks for a collision (proposal).
+
+    links is the number of links of the M0609, its base (link 0) included. Two links that are not
+    neighbours are checked against each other, so an odd arm pose that folds the arm onto itself
+    stops the robot. The gripper is checked against every link except the last two, the wrist and
+    the flange it is mounted on, which it touches by design. The names are arm_<link> and "gripper".
+    """
+    pairs = {(f"arm_{a}", f"arm_{b}") for a in range(links) for b in range(a + 2, links)}
+    return pairs | {("gripper", f"arm_{link}") for link in range(links - 2)}
+
+
+def ik_seed(x, y):
+    """The arm pose in degrees from which the RoboDK cell solves the move to a position at x, y mm
+    from the robot base (proposal): the base turned towards the position, the elbow up as in the tray row,
+    and the last joint at 180 degrees plus that turn, which gripping straight down needs.
+
+    Given only the tool pose, RoboDK chose an arm turned the other way for TRAY_4 on 7 December
+    2026 (base at -166 degrees), and the arm swung through the table. The home pose has the last
+    joint at 0, so the solution nearest home is that wrong arm for every position on the right of
+    the middle for the operator. With this seed all 14 positions of the 7-letter station got the
+    same elbow-up arm (checked in RoboDK).
+    """
+    turn = math.degrees(math.atan2(y, x))
+    return [turn, 20.0, 95.0, 0.0, 65.0, 180.0 + turn]
+
+
 def first_problem(lines, at, holding):
     """Try the robot calls on a copy of the station. Returns (call number, reason) of the first that fails, or None."""
     at = dict(at)
@@ -363,7 +413,7 @@ def program_text(plan, order, kit=None, when=None, src=SRC):
         "try:",
         *body,
         "except CellError as error:",
-        '    print("Stopped, the robot did not do this step:", error)',
+        '    print("Stopped at this step, the robot did not finish it:", error)',
         "    cell.home()",
         "    sys.exit(1)",
         "cell.finish()",
