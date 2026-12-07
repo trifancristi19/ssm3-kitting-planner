@@ -286,6 +286,27 @@ def call_problem(function, piece, position, at, holding):
     return f"{function} is not a robot call"
 
 
+def collision_pairs(at, holding, near=None, loose=()):
+    """The pairs RoboDK checks for a collision during the next move of the letter cell (proposal).
+
+    The moving parts are "arm" (the links of the M0609 that move), "gripper" (the 2FG7 and its
+    tool) and the tile in the gripper. The obstacles are the "Table", the pad of every position
+    (Pad_<position>), every tile on a position and every loose tile (one that stands on no
+    position, such as a tile moved by hand). A pair is (moving part, obstacle).
+
+    Contacts that belong to the work are not pairs: the gripper on its own arm, a tile on its pad,
+    a pad on the table and the held tile in the gripper. near is the position the gripper goes
+    straight down to or up from. There the gripper and the held tile touch the pad and the tile of
+    that position, so those pairs are left out during that move. The arm is still checked there.
+    """
+    movers = ["arm", "gripper"] + ([holding] if holding else [])
+    tiles = {tile for tile in at.values() if tile} | set(loose)
+    obstacles = ["Table"] + [f"Pad_{position}" for position in sorted(at)] + sorted(tiles - {holding})
+    touched = {f"Pad_{near}", at.get(near)} if near else set()
+    return {(mover, obstacle) for mover in movers for obstacle in obstacles
+            if mover == "arm" or obstacle not in touched}
+
+
 def first_problem(lines, at, holding):
     """Try the robot calls on a copy of the station. Returns (call number, reason) of the first that fails, or None."""
     at = dict(at)
@@ -363,7 +384,7 @@ def program_text(plan, order, kit=None, when=None, src=SRC):
         "try:",
         *body,
         "except CellError as error:",
-        '    print("Stopped, the robot did not do this step:", error)',
+        '    print("Stopped at this step, the robot did not finish it:", error)',
         "    cell.home()",
         "    sys.exit(1)",
         "cell.finish()",
