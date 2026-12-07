@@ -30,6 +30,7 @@ cell in RoboDK the main use case and running checked plans in RoboDK a Must (FR1
 Choices the Design Document does not settle are marked as a proposal.
 """
 
+import math
 import re
 import subprocess
 import sys
@@ -305,6 +306,21 @@ def collision_pairs(at, holding, near=None, loose=()):
     touched = {f"Pad_{near}", at.get(near)} if near else set()
     return {(mover, obstacle) for mover in movers for obstacle in obstacles
             if mover == "arm" or obstacle not in touched}
+
+
+def ik_seed(x, y):
+    """The arm pose in degrees from which the RoboDK cell solves the move to a position at x, y mm
+    from the robot base: the base turned towards the position, the elbow up as in the tray row,
+    and the last joint at 180 degrees plus that turn, which gripping straight down needs.
+
+    Given only the tool pose, RoboDK chose an arm turned the other way for TRAY_4 on 7 December
+    2026 (base at -166 degrees), and the arm swung through the table. The home pose has the last
+    joint at 0, so the solution nearest home is that wrong arm for every position on the right of
+    the middle for the operator. With this seed all 14 positions of the 7-letter station got the
+    same elbow-up arm (checked in RoboDK).
+    """
+    turn = math.degrees(math.atan2(y, x))
+    return [turn, 20.0, 95.0, 0.0, 65.0, 180.0 + turn]
 
 
 def first_problem(lines, at, holding):

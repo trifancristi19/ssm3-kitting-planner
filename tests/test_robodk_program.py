@@ -28,6 +28,7 @@ from ssm3.robodk_program import (
     capability_from_station,
     collision_pairs,
     first_problem,
+    ik_seed,
     kit_word,
     plan_from_log,
     plan_order,
@@ -440,6 +441,26 @@ def test_contacts_of_the_robot_itself_are_never_pairs():
     pairs = collision_pairs(AT | {"TRAY_2": None}, "LETTER_A", near="TRAY_2")
     movers = {"arm", "gripper", "LETTER_A"}
     assert not any(mover in movers and obstacle in movers for mover, obstacle in pairs)
+
+
+# The arm pose of the RoboDK cell
+
+@pytest.mark.parametrize("y", [-240.0, -80.0, 0.0, 80.0, 240.0])
+def test_the_seed_turns_the_base_towards_the_position_and_the_wrist_with_it(y):
+    seed = ik_seed(430.0, y)
+    assert seed[5] - seed[0] == pytest.approx(180.0)
+    assert (seed[0] < 0) == (y < 0)
+
+
+def test_the_seed_for_the_middle_position_is_not_the_arm_turned_the_other_way():
+    # TRAY_4 at y = 0: RoboDK chose a base at -166 degrees there before the seed (7 December 2026)
+    assert ik_seed(430.0, 0.0) == [0.0, 20.0, 95.0, 0.0, 65.0, 180.0]
+
+
+def test_the_wrist_turns_smoothly_along_a_row():
+    wrists = [ik_seed(430.0, y)[5] for y in (-240.0, -160.0, -80.0, 0.0, 80.0, 160.0, 240.0)]
+    assert wrists == sorted(wrists)
+    assert 150 < wrists[0] and wrists[-1] < 210
 
 
 # Repeating a run log

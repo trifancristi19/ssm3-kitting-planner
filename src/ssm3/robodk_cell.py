@@ -35,7 +35,7 @@ from itertools import combinations
 from pathlib import Path
 
 from robodk import robolink, robomath
-from ssm3.robodk_program import call_problem, collision_pairs, kit_word
+from ssm3.robodk_program import call_problem, collision_pairs, ik_seed, kit_word
 
 STATION_FILE = Path(__file__).resolve().parents[2] / "robodk" / "Letter_Sort_M0609.rdk"
 STATION_NAME = "Letter Sort M0609"
@@ -304,16 +304,26 @@ class Cell:
             self.robot.MoveJ(self.robot.JointsHome())
             self.rdk.setCollisionActive(robolink.COLLISION_ON)
 
+    def _joints(self, pose):
+        """The arm pose for a tool pose above the table, solved from robodk_program.ik_seed."""
+        x, y = pose.Pos()[:2]
+        joints = self.robot.SolveIK(pose, ik_seed(x, y), self.robot.PoseTool(), self.robot.PoseFrame())
+        if len(joints.list()) < 6:
+            raise CellError("a position cannot be reached")
+        return joints
+
     def _move(self, pose, linear=False):
         self._unstick()
         try:
-            try:
-                self.robot.MoveL(pose) if linear else self.robot.MoveJ(pose)
-            except robolink.TargetReachError:
+            if linear:
                 try:
-                    self.robot.MoveJ(pose)
+                    self.robot.MoveL(pose)
+                    return
                 except robolink.TargetReachError:
-                    raise CellError("a position cannot be reached") from None
+                    pass
+            self.robot.MoveJ(self._joints(pose))
+        except robolink.TargetReachError:
+            raise CellError("a position cannot be reached") from None
         except robolink.StoppedError as error:
             raise self._stopped(error) from None
 
