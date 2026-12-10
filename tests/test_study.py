@@ -499,12 +499,11 @@ def test_letter_task_sets_run_with_every_approach(tmp_path):
         capability,
     )
 
-    # The task sets and their 10/5 split are proposals
-    # to confirm at the design review.
+    # DD41: 12 development tasks (with the two mirror tasks) and 5 evaluation tasks.
     assert not development.keys() & evaluation.keys()
 
     tasks = development | evaluation
-    assert len(tasks) == 15
+    assert (len(development), len(evaluation)) == (12, 5)
 
     model = FakeModel(tasks, capability)
 
@@ -519,7 +518,7 @@ def test_letter_task_sets_run_with_every_approach(tmp_path):
         cases=("clean",),
     )
 
-    assert len(manifest) == 45
+    assert len(manifest) == 17 * 3
 
     assert {
         (entry["order_id"], entry["approach"])
