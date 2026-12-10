@@ -42,7 +42,11 @@ The rules of the loop:
 - Failures can be injected before a given step (failures, FR11), or armed for the
   first step they fit (faults, proposal, for chat mode where the plan is not known
   in advance): a pick failure goes off before the next pick, a slip before the next
-  move while the gripper holds a part.
+  move while the gripper holds a part. The coarse library has no move_to, so there
+  the slip goes off before the next place while the gripper holds a part.
+- The checker and the steps use the functions of one library (DD12, DD22): the fine
+  library by default, or the coarse library of the pilot, in which pick and place
+  move the arm themselves. A run with the coarse library says so in its run_start.
 - A provider error or rate limit is logged as a provider_limit event and ends the
   attempt (DD14). The run is then repeated at most three times and marked not run
   after that, so free-tier limits do not count as planner failures (DD21).
@@ -116,8 +120,10 @@ def run_with_provider_repeats(run):
 class _Run:
     """The state of one run of run_order."""
 
-    def __init__(self, order, variant, planner, cell, operator, log, protected, budget, failures, faults):
+    def __init__(self, order, variant, planner, cell, operator, log, protected, budget, failures, faults,
+                 library="fine"):
         self.order = order
+        self.library = library
         # A structured order gives its own target tray. Else the planner gives one with every plan (DD25).
         self.order_target = order.get("target")
         # The target of this run, fixed once a plan has run, until an operator's answer (TARGET_CHANGED, DD26).
@@ -229,7 +235,7 @@ class _Run:
                     return stopped
             self.steps_run = number
             name, args = step["function"], step["args"]
-            result = getattr(functions, name)(self.cell, **args)
+            result = functions.run_step(self.cell, name, args, self.library)
             self.log.event("step_result", step=self.steps_run, function=name, args=args, status=result.status,
                            message=result.message, state=result.state)
             self.history.append({"type": "step", "step": self.steps_run, "function": name, "args": args,
@@ -260,13 +266,17 @@ class _Run:
         return None
 
     def armed_fault(self, step):
-        """The first armed fault that fits this step, as (kind, details), and it is used up. Else None."""
+        """The first armed fault that fits this step, as (kind, details), and it is used up. Else None.
+
+        A slip goes off before a move_to, or before a place in the coarse library, which has no move_to.
+        """
         held = self.cell.state()["gripper"]
+        moving = "place" if self.library == "coarse" else "move_to"
         for kind in self.faults:
             if kind == "pick_failure" and step["function"] == "pick":
                 self.faults.remove(kind)
                 return kind, {}
-            if kind == "drop_part" and step["function"] == "move_to" and held is not None:
+            if kind == "drop_part" and step["function"] == moving and held is not None:
                 self.faults.remove(kind)
                 return kind, {"part": held, "destination": self.cell.drop_destination()}
         return None
@@ -299,7 +309,7 @@ class _Run:
             plan = answer["value"]
             target = self.order_target if self.order_target is not None else answer["target"]
             verdict = check(plan, self.cell.state(), self.cell.capability, self.protected,
-                            target=target, fixed_target=self.fixed_target)
+                            target=target, fixed_target=self.fixed_target, library=self.library)
             # The log keeps the target, so the paper can tell a wrong reading of the order from a wrong plan (DD26).
             self.log.event("check_result", **verdict, target=target)
             if verdict["code"] == "RULE_OVERRIDE":
@@ -325,7 +335,7 @@ class _Run:
 
 
 def run_order(order, variant, *, planner, cell, operator, log, protected=(), expected_plan=None, failures=None,
-              faults=(), info=None):
+              faults=(), info=None, library="fine"):
     """Run one order from planning to the final tray and return its summary.
 
     order is {"order_id": ..., "text": ...}, and a structured order may also give
@@ -338,7 +348,8 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
     just before that step runs, as (kind, details) for SimulatedCell.inject_failure
     (FR11). faults lists failures from FAULTS that go off at the first step they fit,
     each once (proposal, chat mode). info is stored in the run_start record, for the model, its settings and
-    the prompt version (Table 11).
+    the prompt version (Table 11). library is "fine" (the default) or "coarse", the library the checker
+    and the steps use (DD12, DD22). The planner must plan for the same library.
 
     The summary holds the outcome ("done", "refused" or "stopped"), the reason, the
     number of steps, planner calls and interventions, and the final state. A
@@ -351,11 +362,14 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
     unknown = [kind for kind in faults if kind not in FAULTS]
     if unknown:
         raise ValueError(f"unknown faults {unknown!r}, expected some of {FAULTS}")
+    if library not in functions.LIBRARIES:
+        raise ValueError(f"unknown library {library!r}, expected one of {functions.LIBRARIES}")
     budget = step_budget(cell.capability, expected_plan)
+    # Only a run with another library than the default names it, so the logs of the fine library stay as they were.
     log.event("run_start", order_id=order.get("order_id"), instruction=order["text"], variant=variant,
               protected=list(protected), step_budget=budget, **({"faults": list(faults)} if faults else {}),
-              **(info or {}))
-    run = _Run(order, variant, planner, cell, operator, log, protected, budget, failures, faults)
+              **({"library": library} if library != "fine" else {}), **(info or {}))
+    run = _Run(order, variant, planner, cell, operator, log, protected, budget, failures, faults, library)
     try:
         return run.loop()
     except ProviderLimit as error:
