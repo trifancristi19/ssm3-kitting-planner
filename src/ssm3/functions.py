@@ -23,7 +23,7 @@ so a plan holds only pick, place and locate, and ARM_NOT_THERE falls away. Every
 precondition is the same. A coarse pick or place that succeeds leaves the arm at its
 position. A pick that fails after its preconditions held, such as an injected pick
 failure, also leaves the arm at the source, because the arm went there before the
-gripper closed empty. That is the same end state as in the fine library, where such a
+gripper closed empty (proposal, OD19). That is the same end state as in the fine library, where such a
 pick needs the arm at the source. A blocked call still changes nothing.
 """
 
@@ -173,7 +173,7 @@ def pick(cell, part, source, library="fine"):
     on top of it. Returns success, not found when the part is missing, blocked
     when the gripper is full or a part is on top of it, or failed when a failure
     is injected. In the coarse library the pick first moves the arm to the source
-    itself, so the arm is at the source after a success or a failure.
+    itself, so the arm is at the source after a success or a failure (proposal, OD19).
     """
     problem = pick_problem(cell, part, source, library)
     if problem:

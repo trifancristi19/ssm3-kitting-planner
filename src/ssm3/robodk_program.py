@@ -18,7 +18,9 @@ move_to and locate are not robot calls in the letter cell: pick and place move t
 arm themselves, and the positions are preset, so nothing needs to be located (no
 camera, as asked on 23 November 2026). They stay in the program as comment lines,
 so the program still shows every step of the plan. A letter position holds one
-tile, so place only accepts the base level.
+tile, so place only accepts the base level. A plan of the coarse library of the pilot
+(DD12, DD22) has no move_to, so it is checked and replayed with that library
+(proposal, OD19). A run log names its library in run_start (library_from_log).
 
 plan_order lets an order in plain words reach the station: the order goes through the
 same loop as every other run (planner, checker and simulated cell, Chapter 9), started
@@ -131,6 +133,19 @@ def plan_from_log(path):
     return plan
 
 
+def library_from_log(path):
+    """The function library of a run log: the library its run_start names, else "fine" (proposal, OD19).
+
+    Only a run with another library than the default names it, so an older log is a fine-library log.
+    """
+    name = Path(path).name
+    starts = [record for record in read_log(path) if isinstance(record, dict) and record.get("event") == "run_start"]
+    library = starts[0].get("library", "fine") if starts else "fine"
+    if library not in functions.LIBRARIES:
+        raise PlanRefused(f"{name} names the library {library!r}, which is not one of {functions.LIBRARIES}")
+    return library
+
+
 # State
 
 def kit_word(slots):
@@ -221,12 +236,12 @@ def state_from_station(at, holding, capability):
     }
 
 
-def final_state(plan, state, capability):
-    """The cell state after the plan, from the simulated cell. Only for a plan the checker accepted."""
+def final_state(plan, state, capability, library="fine"):
+    """The cell state after the plan, from the simulated cell. Only for a plan the checker accepted in this library."""
     cell = SimulatedCell(capability, state)
     for step in plan:
         if step["function"] != "locate":
-            getattr(functions, step["function"])(cell, **step["args"])
+            functions.run_step(cell, step["function"], step["args"], library)
     return cell.state()
 
 
@@ -428,7 +443,7 @@ def program_text(plan, order, kit=None, when=None, src=SRC, collisions=True):
 
 
 def write_program(plan, state, capability, order, *, protected=(), target=None, folder=None, when=None,
-                  collisions=True):
+                  collisions=True, library="fine"):
     """Check the plan again, then write it as a program. Returns the path of the program.
 
     The checker runs here on the state the plan is for, whatever the caller checked
@@ -436,13 +451,14 @@ def write_program(plan, state, capability, order, *, protected=(), target=None, 
     has a step the letter cell cannot do or the plan ends with a tile in the gripper (a
     robot program never ends holding a tile, also without a target, proposal). Nothing
     is written then. A program never overwrites an earlier one. collisions: see program_text.
+    library is the function library the plan was made for, "fine" or "coarse" (proposal, OD19).
     """
-    verdict = check(plan, state, capability, protected, target=target)
+    verdict = check(plan, state, capability, protected, target=target, library=library)
     if verdict["verdict"] != "run":
         step = f" at step {verdict['step']}" if verdict.get("step") else ""
         raise PlanRefused(f"the checker answered {verdict['verdict']}{step}, {verdict['code']}: {verdict['reason']}")
     robot_calls(plan)  # a step the letter cell cannot do fails before anything is written
-    final = final_state(plan, state, capability)
+    final = final_state(plan, state, capability, library)
     if final["gripper"] is not None:
         raise PlanRefused(f"the plan ends with {final['gripper']} still in the gripper")
     kit = kit_word(final["slots"]) if any(name.startswith("KIT_") for name in final["slots"]) else None

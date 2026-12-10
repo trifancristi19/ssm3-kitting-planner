@@ -36,8 +36,7 @@ dropped in #16 and its pick failure case moved here.
 - The step budget of a task is twice the baseline plan for a task the baseline can
   build, else max_steps of the capability file (DD14, DD21, DD49). The coarse
   condition keeps the budget of the default, from the baseline plan with its move_to
-  steps, so only the library changes between the two (agreed with Cristian Trifan on
-  10 December 2026).
+  steps, so only the library changes between the two (proposal, OD19).
 - A run that hits a provider limit is repeated at most three times from a fresh cell,
   each attempt with its own log, and is marked not run after that (DD21). When the
   provider says how long to wait (0 to 120 seconds), the runner waits that long plus

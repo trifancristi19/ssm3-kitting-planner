@@ -43,10 +43,12 @@ The rules of the loop:
   first step they fit (faults, proposal, for chat mode where the plan is not known
   in advance): a pick failure goes off before the next pick, a slip before the next
   move while the gripper holds a part. The coarse library has no move_to, so there
-  the slip goes off before the next place while the gripper holds a part.
+  the slip goes off before the next place while the gripper holds a part (proposal,
+  OD19).
 - The checker and the steps use the functions of one library (DD12, DD22): the fine
   library by default, or the coarse library of the pilot, in which pick and place
-  move the arm themselves. A run with the coarse library says so in its run_start.
+  move the arm themselves. A run with the coarse library says so in its run_start
+  (proposal, OD19).
 - A provider error or rate limit is logged as a provider_limit event and ends the
   attempt (DD14). The run is then repeated at most three times and marked not run
   after that, so free-tier limits do not count as planner failures (DD21).
@@ -271,7 +273,8 @@ class _Run:
     def armed_fault(self, step):
         """The first armed fault that fits this step, as (kind, details), and it is used up. Else None.
 
-        A slip goes off before a move_to, or before a place in the coarse library, which has no move_to.
+        A slip goes off before a move_to, or before a place in the coarse library, which has no move_to
+        (proposal, OD19).
         """
         held = self.cell.state()["gripper"]
         moving = "place" if self.library == "coarse" else "move_to"
@@ -368,7 +371,8 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
     if library not in functions.LIBRARIES:
         raise ValueError(f"unknown library {library!r}, expected one of {functions.LIBRARIES}")
     budget = step_budget(cell.capability, expected_plan)
-    # Only a run with another library than the default names it, so the logs of the fine library stay as they were.
+    # Only a run with another library than the default names it, so the logs of the fine library stay as they were
+    # (proposal, OD19).
     log.event("run_start", order_id=order.get("order_id"), instruction=order["text"], variant=variant,
               protected=list(protected), step_budget=budget, **({"faults": list(faults)} if faults else {}),
               **({"library": library} if library != "fine" else {}), **(info or {}))

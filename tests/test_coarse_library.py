@@ -178,13 +178,33 @@ def test_the_coarse_prompt_lists_no_move_to_and_shows_a_pick_as_its_example(lett
     assert "the arm at the source" not in prompt and "the arm at the slot" not in prompt
 
 
-def test_the_default_prompt_does_not_change(letter_tasks, letters):
-    task = letter_tasks["L-01"]
-    state = study.start_state(task)
-    default = planner_module.build_prompt(task["text"], state, letters)
-    assert planner_module.build_prompt(task["text"], state, letters, library="fine") == default
-    assert '{"function": "move_to", "args": {"position": "TRAY_2"}}' in default
-    assert "- move_to(position): moves the arm to a named position." in default
+# The prompt of S2-P4 as develop built it before the coarse library (commit 9fd49bc), stored in tests/prompts_S2-P4.
+# Review of #34: comparing the branch with itself could not catch a later change of the default prompt.
+SNAPSHOT_HISTORY = [
+    {"type": "answer", "question": "Which letter?", "answer": "R"},
+    {"type": "reject", "step": 2, "code": "ARM_NOT_THERE", "reason": "The arm is at HOME, not at TRAY_4"},
+    {"type": "step", "step": 1, "function": "move_to", "args": {"position": "TRAY_4"}, "status": "success",
+     "message": "The arm is at TRAY_4"},
+]
+
+
+@pytest.mark.parametrize("name, cell, task_file, order_id, history, detail", [
+    ("letters_L-01_full", "letters", "task_set_letters_dev.json", "L-01", None, "full"),
+    ("letters_L-01_names", "letters", "task_set_letters_dev.json", "L-01", None, "names"),
+    ("letters_L-01_history", "letters", "task_set_letters_dev.json", "L-01", SNAPSHOT_HISTORY, "full"),
+    ("bricks_EX-PLAN-01_full", "bricks", "example_tasks.json", "EX-PLAN-01", None, "full"),
+    ("bricks_EX-PLAN-01_names", "bricks", "example_tasks.json", "EX-PLAN-01", None, "names"),
+])
+def test_the_default_prompt_is_still_the_stored_s2_p4_prompt(request, name, cell, task_file, order_id, history,
+                                                             detail):
+    capability = request.getfixturevalue(cell)
+    task = load_tasks(ROOT / "config" / task_file, capability)[order_id]
+    stored = (ROOT / "tests" / "prompts_S2-P4" / f"{name}.txt").read_text(encoding="utf-8")
+    assert planner_module.PROMPT_VERSION == "S2-P4"
+    for library in ({}, {"library": "fine"}):
+        built = planner_module.build_prompt(task["text"], task["initial_state"], capability, history, detail,
+                                            **library)
+        assert built == stored
 
 
 def test_the_coarse_prompt_of_the_brick_cell_and_with_names_only(bricks):
@@ -313,6 +333,48 @@ def test_the_planner_factory_builds_the_coarse_prompt_for_the_coarse_condition(l
         make(planner_order(task), "closed loop", condition)(task["text"], study.start_state(task), letters, [])
     default, coarse_prompt = prompts
     assert "move_to" in default and "move_to" not in coarse_prompt
+
+
+def test_the_coarse_condition_has_the_same_model_call_bound_as_the_default(letter_tasks, letters):
+    # Review of #34: the coarse condition keeps the step budget of the default, so also its bound on model calls.
+    bounds = {condition: study.model_call_bound(letter_tasks, study.plan_runs(letter_tasks, (study.CLOSED,),
+                                                                                (condition,), 1), letters)
+              for condition in ("default", "coarse")}
+    # Twice the baseline plan of the nine tasks it can build (149 steps), and max_steps 60 for the three refuse tasks.
+    assert bounds == {"default": 2 * 149 + 3 * 60, "coarse": 2 * 149 + 3 * 60}
+
+
+def test_a_coarse_study_resumes_and_refuses_a_resume_with_other_conditions(letter_tasks, letters, tmp_path):
+    # Review of #34: a pilot with the coarse condition spans several days of the free-tier limit (PR 33).
+    tasks = {"L-01": letter_tasks["L-01"]}
+    limited = {"on": True}
+
+    def make(order, approach, condition):
+        good = CoarseFakeModel(tasks, letters).make(order, approach, condition)
+
+        def plan(*args):
+            if limited["on"] and condition == "coarse":
+                raise planner_module.ProviderLimit("429")
+            return good(*args)
+
+        return plan
+
+    def study_run(conditions=("default", "coarse"), resume=False):
+        return study.run_study(tasks, letters, approaches=(study.CLOSED,), conditions=conditions, reps=1,
+                               log_dir=tmp_path, make_planner=make, info={"planner": "fake", "model": "fake"},
+                               out=lambda line: None, resume=resume)
+
+    first = study_run()
+    assert [(e["condition"], e["status"]) for e in first] == [("default", "done"), ("coarse", "not run")]
+    record = json.loads((tmp_path / "study.json").read_text(encoding="utf-8"))
+    assert record["prompt_versions"]["coarse"] == f"{planner_module.PROMPT_VERSION}+coarse"
+    with pytest.raises(ValueError, match="prompt_versions"):
+        study_run(conditions=("default",), resume=True)
+    limited["on"] = False
+    default, coarse_run = study_run(resume=True)
+    assert default == first[0]
+    assert (coarse_run["status"], coarse_run["outcome"], coarse_run["steps_run"]) == ("done", "done", 8)
+    assert read_log(coarse_run["logs"][-1])[0]["library"] == "coarse"
 
 
 # RoboDK

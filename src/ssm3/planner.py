@@ -19,7 +19,8 @@ the plan is done, so the checker knows what the order asked for (DD25, a
 new field of the planner response in Table 7). The prompt holds the parts of Chapter 7 in their order, and the pilot
 variant with only the function names is built in (DD22). So is the coarse library of
 the pilot (DD12, DD22): pick and place move the arm themselves, so the prompt lists no
-move_to and its example step is a pick. Everything else in the prompt stays the same.
+move_to and its example step is a pick (proposal, OD19). Everything else in the prompt
+stays the same.
 A run with it logs its own prompt version (study.prompt_label), while PROMPT_VERSION
 stays the version of the default prompt.
 
@@ -46,7 +47,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ssm3.functions import LIBRARIES
+from ssm3.functions import LIBRARIES, PLAN_FUNCTIONS_OF
 
 # Recorded in every run log (Table 11). Raise it whenever the prompt text changes.
 # S2-P2: the empty plan for a complete order was added after the review of pull request 7.
@@ -108,9 +109,8 @@ in the gripper and the arm at the slot. level is base or top, and only for a tra
 and a part goes on top only when the base holds a part. The return position has no levels.
 - locate(part): reports where a part is. It changes nothing."""
 
-FUNCTIONS_NAMES = """Functions: move_to, pick, place, locate."""
-
 # The coarse library of the pilot (DD12, DD22): pick and place move the arm themselves, so there is no move_to.
+# The text of its functions is a proposal (OD19).
 FUNCTIONS_COARSE = """Functions:
 - pick(part, source): moves the arm to the source and takes a part from a bin or a tray slot. Needs an empty \
 gripper, the part at the source and no part on top of it.
@@ -118,8 +118,6 @@ gripper, the part at the source and no part on top of it.
 return position. Needs that part in the gripper. level is base or top, and only for a tray slot. The level must be \
 free, and a part goes on top only when the base holds a part. The return position has no levels.
 - locate(part): reports where a part is. It changes nothing."""
-
-FUNCTIONS_NAMES_COARSE = """Functions: pick, place, locate."""
 
 # The example step of the answer format, and the one of the coarse library, which has no move_to.
 EXAMPLE_STEP = '{"function": "move_to", "args": {"position": "SLOT_2"}}'
@@ -294,7 +292,8 @@ def _history_text(history):
 
 def _functions_part(capability, function_detail, library):
     if function_detail == "names":
-        return FUNCTIONS_NAMES_COARSE if library == "coarse" else FUNCTIONS_NAMES
+        # The pilot variant with only the names of the functions a plan may use in this library (DD22).
+        return f"Functions: {', '.join(PLAN_FUNCTIONS_OF[library])}."
     return _functions_text(capability, library)
 
 
@@ -311,7 +310,8 @@ def build_prompt(order, state, capability, history=None, function_detail="full",
     such as the letter cell, gets slots that hold one part, parts without bins and no
     return position when it takes no parts (proposal). The brick cell keeps its text.
     library "coarse" lists pick, place and locate, which move the arm themselves, and no
-    move_to (DD12, DD22). The default library "fine" keeps the prompt of PROMPT_VERSION.
+    move_to (DD12, DD22, text proposal, OD19). The default library "fine" keeps the prompt of
+    PROMPT_VERSION.
     """
     if function_detail not in FUNCTION_DETAIL:
         raise ValueError(f"function_detail is {function_detail!r}, expected one of {FUNCTION_DETAIL}")

@@ -20,7 +20,9 @@ station as it is then.
 answer with "plan" (and optionally "target" and "order"), in the form of Chapter 6. A run
 log gives the steps that ran with success, so a run of the simulated cell can be repeated
 in RoboDK. A log with an injected drop_part or move_part failure is refused, because that
-failure moved a tile outside the plan. A refused file needs no RoboDK.
+failure moved a tile outside the plan. A log of the coarse library of the pilot (DD22) is
+checked with that library, which its run_start names (proposal, OD19). A plan file is
+always checked with the fine library. A refused file needs no RoboDK.
 
 RoboDK checks every move for a collision (ssm3.robodk_cell). --no-collisions switches that
 off for the run and its program, for example for a station whose table or pads have other
@@ -57,6 +59,7 @@ from ssm3.logger import RunLog  # noqa: E402
 from ssm3.robodk_program import (  # noqa: E402
     PlanRefused,
     capability_from_station,
+    library_from_log,
     plan_from_log,
     plan_order,
     run_program,
@@ -72,15 +75,20 @@ ORDER_ONLY = ("variant", "local", "model", "shuffle")
 
 
 def read_plan(args):
-    """The plan, the target (or None) and the order text from --plan or --log. Raises PlanRefused for a bad file."""
+    """The plan, the target (or None), the order text and the function library from --plan or --log.
+
+    A log gives the library its run_start names, a plan file the fine library (proposal, OD19). Raises PlanRefused
+    for a bad file.
+    """
     if args.log:
-        return plan_from_log(args.log), None, args.order or f"repeat of {Path(args.log).name}"
+        return (plan_from_log(args.log), None, args.order or f"repeat of {Path(args.log).name}",
+                library_from_log(args.log))
     data = json.loads(Path(args.plan).read_text(encoding="utf-8"))
     if isinstance(data, list):
-        return data, None, args.order or Path(args.plan).name
+        return data, None, args.order or Path(args.plan).name, "fine"
     if not isinstance(data, dict) or "plan" not in data:
         raise PlanRefused(f"{args.plan} holds neither a list of steps nor a planner answer with \"plan\"")
-    return data["plan"], data.get("target"), args.order or data.get("order") or Path(args.plan).name
+    return data["plan"], data.get("target"), args.order or data.get("order") or Path(args.plan).name, "fine"
 
 
 def read_capability(path):
@@ -126,7 +134,7 @@ def show_and_run(path, args):
 def run_plan(args, capability):
     """--plan or --log: check the plan on the station, write the program, show and run it."""
     try:
-        plan, target, order = read_plan(args)
+        plan, target, order, library = read_plan(args)
     except (PlanRefused, OSError, ValueError) as error:
         sys.exit(f"Not run: {error}")
     # Imports robodk, so only here and only after the files are read: a refused file needs no RoboDK.
@@ -141,7 +149,7 @@ def run_plan(args, capability):
     try:
         state = state_from_station(cell.at, cell.holding, capability)
         path = write_program(plan, state, capability, order, protected=args.protected, target=target,
-                             collisions=not args.no_collisions)
+                             collisions=not args.no_collisions, library=library)
     except PlanRefused as error:
         hint = "" if args.from_station else " (for a station built for another word, add --from-station)"
         sys.exit(f"Not run: {error}{hint}")
