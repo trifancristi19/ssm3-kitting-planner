@@ -50,6 +50,9 @@ NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 ROBOT_CALLS = ("pick", "place")
 COMMENT_STEPS = ("move_to", "locate")
 
+# The step limit of a capability read with --from-station, the same as config/capability_letters.json (DD46).
+STATION_MAX_STEPS = 60
+
 # The folder with the ssm3 package, so a generated program can import ssm3.robodk_cell.
 SRC = Path(__file__).resolve().parent.parent
 
@@ -167,20 +170,20 @@ def capability_from_station(at, holding=None):
     reads the same words, so an order typed for such a station (robodk_run.py --order
     --from-station) is checked for its letters too.
 
-    max_steps lets every tile move twice, for example from the kit to the tray and back
-    into the kit, at four steps per move (move_to, pick, move_to, place), plus the move
-    home: 57 for seven tiles (proposal, DD21 starts at 40 and is adjusted after the pilot,
-    OD4). "Clear the kit, then spell the word RING in the kit" from a full kit takes 44
-    steps, 45 with the move home, which four steps per tile would stop. Only the step
-    budget of the orchestrator reads max_steps. write_program and the checker do not, so
-    the number only matters when this capability is given to an orchestrator run.
+    max_steps is 60, the same as config/capability_letters.json (DD33), so the demo and
+    the study have the same limit (DD46). "Clear the kit, then spell the word RING in the
+    kit" from a full kit of seven tiles takes 44 steps, 45 with the move home. On a station
+    of eight tiles (the most ssm3.robodk_cell --build allows), an order that moves every
+    tile twice takes 65 steps and stops safely at the limit, with nothing moved. Only the
+    step budget of the orchestrator reads max_steps. write_program and the checker do not,
+    so the number only matters when this capability is given to an orchestrator run.
     """
     tiles = sorted([tile for tile in at.values() if tile] + ([holding] if holding else []))
     return {
         "positions": {"home": "HOME", "bins": [], "slots": sorted(at, key=_position_key), "return": "RETURN"},
         "parts": {tile: None for tile in tiles},
         "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0,
-                   "max_steps": 2 * 4 * len(tiles) + 1},
+                   "max_steps": STATION_MAX_STEPS},
         "vocabulary": {"nouns": ["letter", "tile", "piece"],
                        "parts": {tile: [_letter(tile).lower()] for tile in tiles if "_" in tile and _letter(tile)}},
     }
