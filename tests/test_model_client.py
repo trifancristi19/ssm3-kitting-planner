@@ -175,6 +175,27 @@ def test_a_provider_limit_keeps_the_wait_the_provider_asked_for(key):
     assert caught.value.retry_after == 7.0
 
 
+@pytest.mark.parametrize("body, wait", [
+    ('{"error": {"message": "Rate limit reached. Please try again in 7m12.5s."}}', 432.5),
+    ("Rate limit reached. Please try again in 1h2m3s.", 3723.0),
+    ("Rate limit reached. Please try again in 950ms.", 0.95),
+    ("Rate limit reached. Please try again in 1H.", 3600.0),
+    ("Rate limit reached for model in organization " + "x" * 300 + ". Please try again in 2m.", 120.0),
+    ("Rate limit reached.", None),
+])
+def test_without_a_header_the_wait_is_read_from_the_reply_text(key, body, wait):
+    # Review of #33: the stop after a daily limit should not depend on the retry-after header alone.
+    with pytest.raises(ProviderLimit) as caught:
+        call_model("p", opener=failing(429, body))
+    assert caught.value.retry_after == pytest.approx(wait) if wait is not None else caught.value.retry_after is None
+
+
+def test_the_header_wins_over_a_wait_in_the_reply_text(key):
+    with pytest.raises(ProviderLimit) as caught:
+        call_model("p", opener=failing(429, "Please try again in 7m12s.", {"retry-after": "30"}))
+    assert caught.value.retry_after == 30.0
+
+
 @pytest.mark.parametrize("code", [400, 401, 403, 404])
 def test_a_refused_key_or_bad_request_is_an_access_error(key, code):
     with pytest.raises(ModelAccessError):

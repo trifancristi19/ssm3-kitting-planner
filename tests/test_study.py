@@ -80,7 +80,7 @@ def test_every_task_runs_with_every_approach_and_repetition(tasks, capability, t
     names = [Path(path).name for e in manifest for path in e["logs"]]
     assert len(names) == len(set(names)) == len(manifest)
     # Only the run logs end in .jsonl, so scripts/evaluate.py can take every *.jsonl of a subfolder.
-    assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == manifest
+    assert study.read_manifest(tmp_path) == manifest
     assert len(list(tmp_path.rglob("*.jsonl"))) == len(manifest)
 
 
@@ -381,7 +381,7 @@ def test_resume_runs_again_only_what_did_not_finish_and_keeps_every_log(tasks, c
 
     both = ("baseline", "closed loop")
     run(one, capability, tmp_path, FakeModel(tasks, capability, limited), reps=1, approaches=both)
-    first = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    first = study.read_manifest(tmp_path)
     model = FakeModel(tasks, capability)
     manifest = run(one, capability, tmp_path, model, reps=1, approaches=both, resume=True)
     baseline, closed = manifest
@@ -390,7 +390,7 @@ def test_resume_runs_again_only_what_did_not_finish_and_keeps_every_log(tasks, c
     assert (closed["status"], closed["outcome"]) == ("done", "done")
     assert (closed["attempts"], closed["provider_limits"]) == (5, 4)
     assert closed["logs"][:4] == first[1]["logs"] and closed["logs"][4].endswith("-attempt-5.jsonl")
-    assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == manifest
+    assert study.read_manifest(tmp_path) == manifest
     assert len(list(tmp_path.rglob("*.jsonl"))) == 1 + 5
     results = study.evaluate(manifest, one)["clean"]
     assert [run["status"] for run in results["runs"] if run["variant"] == "closed loop"] == ["repeated"] * 4 + ["done"]
@@ -467,7 +467,7 @@ def test_resume_refuses_a_folder_it_cannot_continue_safely(tasks, capability, tm
         resume()
     record.write_text(kept, encoding="utf-8")
     # A log the manifest lists but that is gone would break the tables at the end of the day.
-    listed = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))[1]["logs"][1]
+    listed = study.read_manifest(tmp_path)[1]["logs"][1]
     Path(listed).unlink()
     with pytest.raises(ValueError, match="gone"):
         resume()
@@ -563,8 +563,9 @@ def test_a_daily_limit_stops_the_language_model_runs_and_a_resume_finishes_them(
                         ("ASK-01", "open loop", "skipped"), ("ASK-01", "closed loop", "skipped")]
     assert "--resume" in manifest[2]["reason"] and "3600 seconds" in manifest[2]["reason"]
     assert sum("Stopping the language model runs" in line for line in lines) == 1
-    # One model call: the three repeats of that run raise the same limit without calling the model again.
-    assert len(calls) == 1 and manifest[1]["attempts"] == manifest[1]["provider_limits"] == 4
+    # Review of #33: one model call, and the run that hit the limit ends at once, so the provider-limit count
+    # equals the real limit replies.
+    assert len(calls) == 1 and manifest[1]["attempts"] == manifest[1]["provider_limits"] == 1
 
     model = FakeModel(tasks, capability)
     resumed = study.run_study(two, capability, log_dir=tmp_path, out=lambda line: None, reps=1,
@@ -572,7 +573,8 @@ def test_a_daily_limit_stops_the_language_model_runs_and_a_resume_finishes_them(
     assert [entry["status"] for entry in resumed] == ["done"] * 6
     assert [resumed[i] for i in (0, 3)] == [manifest[i] for i in (0, 3)]
     assert {seen["approach"] for seen in model.seen} == {"open loop", "closed loop"}
-    assert (resumed[1]["attempts"], resumed[2]["attempts"]) == (5, 1)
+    assert (resumed[1]["attempts"], resumed[2]["attempts"]) == (2, 1)
+    assert resumed[1]["logs"][1].endswith("-attempt-2.jsonl")
 
 
 def test_after_a_daily_limit_the_planner_calls_the_model_no_more(monkeypatch):
@@ -594,6 +596,37 @@ def test_after_a_daily_limit_the_planner_calls_the_model_no_more(monkeypatch):
             make({"order_id": order_id}, "open loop", "default")("order", state, capability, [])
         assert raised.value.retry_after == 3600
     assert (len(calls), sleeps, make.long_wait()) == (1, [], 3600)
+
+
+def test_read_manifest_keeps_the_absolute_paths_of_an_older_manifest(tmp_path):
+    old = str(tmp_path / "elsewhere" / "clean-default" / "b.jsonl")
+    (tmp_path / "manifest.json").write_text(json.dumps([
+        {"order_id": "T", "logs": ["clean-default/a.jsonl", old]},
+        {"order_id": "U", "status": "skipped"},
+    ]), encoding="utf-8")
+    assert study.read_manifest(tmp_path) == [
+        {"order_id": "T", "logs": [str(tmp_path.resolve() / "clean-default" / "a.jsonl"), old]},
+        {"order_id": "U", "status": "skipped"},
+    ]
+
+
+def test_a_moved_study_folder_can_still_be_resumed(tasks, capability, tmp_path):
+    # Review of #33: absolute log paths in manifest.json made a moved folder look as if its logs were gone.
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+
+    def limited(task, text, state, history):
+        raise planner_module.ProviderLimit("429")
+
+    run(one, capability, tmp_path / "here", FakeModel(tasks, capability, limited), reps=1)
+    written = json.loads((tmp_path / "here" / "manifest.json").read_text(encoding="utf-8"))
+    assert all(not Path(log).is_absolute() and log.startswith("clean-default/")
+               for entry in written for log in entry["logs"])
+    (tmp_path / "here").rename(tmp_path / "there")
+    manifest = run(one, capability, tmp_path / "there", FakeModel(tasks, capability), reps=1, resume=True)
+    assert [entry["status"] for entry in manifest] == ["done"] * 3
+    assert all(Path(log).parent.parent == tmp_path / "there" and Path(log).exists()
+               for entry in manifest for log in entry["logs"])
+    assert len(study.evaluate(manifest, one)["clean"]["runs"]) == 1 + 5 + 5
 
 
 def test_the_command_line_resumes_a_study_in_its_folder(tmp_path, monkeypatch):

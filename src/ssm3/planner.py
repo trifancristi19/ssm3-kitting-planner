@@ -37,6 +37,7 @@ model of DD17.
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -334,12 +335,24 @@ def _ollama_hint(settings):
     return f" Is Ollama running, and is the model pulled? Run: ollama pull {settings['model']}"
 
 
-def _retry_after(error):
+# "Please try again in 7m12.5s" or "try again in 950ms": the wait in the text of a provider limit (proposal).
+_WAIT_IN_TEXT = re.compile(r"try again in\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)", re.IGNORECASE)
+_WAIT_UNITS = {"ms": 0.001, "h": 3600, "m": 60, "s": 1}
+
+
+def _retry_after(error, body=""):
+    """The seconds the provider asked to wait: the retry-after header, else a wait named in the reply text."""
     header = error.headers.get("retry-after") if error.headers else None
     try:
-        return float(header) if header else None
+        if header:
+            return float(header)
     except ValueError:
+        pass
+    match = _WAIT_IN_TEXT.search(body or "")
+    if not match:
         return None
+    return sum(float(number) * _WAIT_UNITS[unit]
+               for number, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", match.group(1).lower()))
 
 
 class ModelAnswer(str):
@@ -393,11 +406,15 @@ def call_model(prompt, settings=None, opener=None):
         with open_url(request, timeout=settings["timeout_seconds"]) as response:
             answer = json.loads(response.read())
     except urllib.error.HTTPError as error:
-        body = error.read().decode("utf-8", "replace")[:300]
+        # The key is removed from the whole reply before it is cut, so no part of it can stay in the message, and the
+        # wait is read from the whole reply, so a long message does not hide it.
+        full = error.read().decode("utf-8", "replace")
         if key:
-            body = body.replace(key, "[removed]")
+            full = full.replace(key, "[removed]")
+        body = full[:300]
         if error.code in PROVIDER_LIMIT_STATUSES:
-            raise ProviderLimit(f"{provider} returned {error.code}: {body}", retry_after=_retry_after(error)) from None
+            raise ProviderLimit(f"{provider} returned {error.code}: {body}",
+                                retry_after=_retry_after(error, full)) from None
         hint = _ollama_hint(settings) if error.code == 404 else ""
         raise ModelAccessError(f"{provider} refused the request with {error.code}: {body}{hint}") from None
     except TimeoutError:

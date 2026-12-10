@@ -53,10 +53,15 @@ dropped in #16 and its pick failure case moved here.
   changed is refused. A new study refuses a folder that already holds a
   study.json, so two studies never share one folder. A resume is refused too
   while the folder holds a log that manifest.json does not list (a run that was
-  cut off) or manifest.json lists a log that is gone (proposal).
+  cut off) or manifest.json lists a log that is gone. manifest.json stores the
+  log paths relative to the folder, so a study folder can be moved or continued
+  by a teammate (proposal).
 - When the provider asks for a longer wait than 120 seconds, such as a daily
-  limit, the run ends not run and the remaining language model runs are skipped
-  with that reason, to be resumed later with --resume (proposal).
+  limit, the run that hit it ends not run at once, so the provider-limit count
+  equals the real limit replies, and the remaining language model runs are
+  skipped with that reason, to be resumed later with --resume. The wait is read
+  from the retry-after header, else from a wait named in the reply text, such as
+  "try again in 7m12s" (proposal).
 
 Every model call uses the free-tier limit of the key's owner, so the command line
 prints how many runs and at most how many model calls a study needs, and starts the
@@ -166,9 +171,8 @@ def llm_planner_factory(settings, delay=DELAY, sleep=time.sleep):
     call, not after the limit, so a run that is already lost, or the end of the study, waits for nothing.
 
     A longer wait, such as a daily limit, is not waited for. make.long_wait() then gives the seconds the provider
-    asked for, so run_study can stop the language model runs, and every later attempt raises the same provider
-    limit without a model call, because the limit holds for the rest of the study. The three repeats of that run
-    are still logged as provider limits, with "not called" in the message (proposal).
+    asked for, so run_study ends that run at once and stops the language model runs. Any later call raises the
+    same provider limit without a model call, because the limit holds for the rest of the study (proposal).
     """
     calls = {"n": 0, "wait": 0, "long_wait": None}
 
@@ -258,13 +262,14 @@ def _existing_logs(log_dir, runs):
 
 
 def run_one(task, approach, condition, case, rep, *, capability, log_dir, planner, info, recipes=None,
-            initial_states=None, first_attempt=1):
+            initial_states=None, first_attempt=1, stop_repeats=None):
     """Run one task once with one approach, repeated after a provider limit (DD21). Returns the manifest entry.
 
     A ModelAccessError, a key that is missing or refused, deletes the logs of this run and is raised again, so the
     runner skips the run without leaving a half log in the folder. Any provider limits hit before the refused key
     are kept on the error (error.provider_limits) so run_study can record them in manifest.json. first_attempt is
     the number of the first attempt, higher than 1 when a resumed study repeats a run that already has logs.
+    stop_repeats() true after a provider limit ends the run at once (run_with_provider_repeats).
     """
     attempts = itertools.count(first_attempt)
     budget_plan = expected_plan(task, capability, recipes, initial_states)
@@ -286,7 +291,7 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
                          info={**info, "condition": condition, "case": case, "repetition": rep, "attempt": number})
 
     try:
-        result = run_with_provider_repeats(attempt)
+        result = run_with_provider_repeats(attempt, stop=stop_repeats)
     except planner_module.ModelAccessError as error:
         error.provider_limits = sum(len(log.of_kind("provider_limit")) for log in logs)
         for log in logs:
@@ -356,7 +361,7 @@ def resume_plan(log_dir, runs, record):
                 if record.get("planner") is None and first.get("planner") is not None else "")
         raise ValueError(f"This study differs from the one in {log_dir} ({', '.join(changed)}).{hint} Resume with "
                          "the same command, files and model, or start a new log folder.")
-    earlier = json.loads(path.read_text(encoding="utf-8"))
+    earlier = read_manifest(log_dir)
     last = {_run_key(entry): entry for entry in earlier}
     listed = {Path(log).name for entry in earlier for log in entry.get("logs", [])}
     half = [name for name in _existing_logs(log_dir, runs) if name not in listed]
@@ -372,8 +377,27 @@ def resume_plan(log_dir, runs, record):
     return earlier, last, [run for run in runs if last.get(run, {}).get("status") != "done"]
 
 
+def _relative(log, log_dir):
+    try:
+        return Path(log).relative_to(log_dir).as_posix()
+    except ValueError:
+        return str(log)
+
+
 def _write_manifest(path, entries):
+    # The logs are stored relative to the log folder, so a study folder can be moved or continued by a teammate.
+    entries = [{**entry, "logs": [_relative(log, path.parent) for log in entry["logs"]]} if "logs" in entry else entry
+               for entry in entries]
     path.write_text(json.dumps(entries, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def read_manifest(log_dir):
+    """The entries of manifest.json in log_dir, with every log path made absolute again (manifests written before the
+    relative paths keep their absolute ones)."""
+    log_dir = Path(log_dir).resolve()
+    entries = json.loads((log_dir / "manifest.json").read_text(encoding="utf-8"))
+    return [{**entry, "logs": [log if Path(log).is_absolute() else str(log_dir / log) for log in entry["logs"]]}
+            if "logs" in entry else entry for entry in entries]
 
 
 def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default",), cases=("clean",),
@@ -395,7 +419,7 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
     A new study writes its record to study.json, and refuses a folder that already holds one, so a run is never
     listed twice in one manifest.
     """
-    # Absolute, so the log paths in manifest.json still hold when the study is resumed from another folder.
+    # Absolute, so the log paths a study returns hold from any working folder. manifest.json stores them relative.
     log_dir = Path(log_dir).resolve()
     if make_planner is None:
         approaches = [approach for approach in approaches if approach == BASELINE]
@@ -414,7 +438,7 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
         if (log_dir / "study.json").exists():
             raise ValueError(f"{log_dir} already holds a study (study.json). Continue it with --resume, or use a "
                              "new log folder.")
-        earlier = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        earlier = read_manifest(log_dir) if path.exists() else []
         last = {}
         (log_dir / "study.json").write_text(json.dumps(record_now, indent=1) + "\n", encoding="utf-8")
     manifest, skipped = [], None
@@ -445,7 +469,8 @@ def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default"
             entry = run_one(task, approach, condition, case, rep, capability=capability,
                             log_dir=log_folder(log_dir, case, condition),
                             planner=planner, info=run_info, recipes=recipes, initial_states=initial_states,
-                            first_attempt=len(before.get("logs", [])) + 1 if before else 1)
+                            first_attempt=len(before.get("logs", [])) + 1 if before else 1,
+                            stop_repeats=None if approach == BASELINE else getattr(make_planner, "long_wait", None))
         except planner_module.ModelAccessError as error:
             skipped = f"the language model cannot be used: {error}"
             out(f"Skipping the language model runs, {skipped}")
@@ -603,4 +628,5 @@ def main(argv=None, out=print, sleep=time.sleep):
 
 __all__ = ["APPROACHES", "CASES", "CONDITIONS", "ProviderLimit", "REPETITIONS", "baseline_planner", "evaluate",
            "expected_plan", "llm_planner_factory", "log_folder", "main", "model_call_bound", "plan_runs",
-           "prompt_label", "resume_plan", "run_one", "run_study", "section", "start_state", "study_record"]
+           "prompt_label", "read_manifest", "resume_plan", "run_one", "run_study", "section", "start_state",
+           "study_record"]
