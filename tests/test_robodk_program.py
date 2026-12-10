@@ -217,9 +217,17 @@ def test_the_station_step_budget_covers_clearing_a_full_kit_and_spelling_a_word(
         plan += move(f"LETTER_{letter}", f"TRAY_{'SORTING'.index(letter) + 1}", f"KIT_{n}")
     plan.append({"function": "move_to", "args": {"position": "HOME"}})
     assert len(plan) == 45  # 44 steps and the move home
-    assert step_budget(capability) == 2 * 4 * len(tiles) + 1 == 57
+    assert step_budget(capability) == 60
     assert len(plan) <= step_budget(capability)
     assert check(plan, state_from_station(at, None, capability), capability)["verdict"] == "run"
+
+
+@pytest.mark.parametrize("word, holding",
+                         [("RING", None), ("SORTING", None), ("SORTIN", "LETTER_G"), ("KINGDOMS", None)])
+def test_the_station_step_limit_is_the_letter_cell_limit_for_any_number_of_tiles(word, holding):
+    # DD46: a station read with --from-station has the max_steps of config/capability_letters.json.
+    at = {f"TRAY_{n}": f"LETTER_{letter}" for n, letter in enumerate(word, start=1)}
+    assert capability_from_station(at, holding)["limits"]["max_steps"] == LETTERS["limits"]["max_steps"] == 60
 
 
 def test_kit_word_reads_left_to_right_with_gaps():
