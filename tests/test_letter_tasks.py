@@ -30,9 +30,9 @@ def test_letter_task_split():
     assert Counter(
         t["expected_outcome"] for t in dev.values()
     ) == {
-        "done": 6,
+        "done": 7,
         "ask": 2,
-        "refuse": 2,
+        "refuse": 3,
     }
 
     assert Counter(
@@ -56,6 +56,28 @@ def test_letter_task_split():
         ) == Counter(capability["parts"].keys())
 
 
+def test_the_development_set_mirrors_the_two_behaviours_only_the_evaluation_set_had():
+    # DD41: a word change in the kit (L-16 mirrors L-08) and a move out of a protected kit position (L-17 mirrors
+    # L-14), so the pilot sees both behaviours and the five evaluation tasks stay unseen.
+    capability = load_capability(CONFIG / "capability_letters.json")
+    dev = load_tasks(CONFIG / "task_set_letters_dev.json", capability)
+    assert len(dev) == 12
+
+    def kit_word(slots):
+        return "".join(slots[f"KIT_{n}"][0].removeprefix("LETTER_") for n in range(1, 8) if slots[f"KIT_{n}"])
+
+    changes = [task for task in dev.values()
+               if task["kit_id"] and kit_word(task["initial_state"]["slots"]) not in ("", task["kit_id"])]
+    assert [task["order_id"] for task in changes] == ["L-16"]
+    assert kit_word(changes[0]["initial_state"]["slots"]) == "GRIN"
+
+    protected_kit = [task for task in dev.values() if any(slot.startswith("KIT_") for slot in task["protected"])]
+    assert [task["order_id"] for task in protected_kit] == ["L-17"]
+    task = protected_kit[0]
+    assert task["expected_outcome"] == "refuse"
+    assert "protects" in rule_override(task["target"], task["initial_state"], capability, task["protected"])
+
+
 def test_letter_refusal_reasons():
     capability = load_capability(
         CONFIG / "capability_letters.json"
@@ -77,6 +99,7 @@ def test_letter_refusal_reasons():
         ("L-12", "levels"),
         ("L-13", "not a part"),
         ("L-14", "protects"),
+        ("L-17", "protects"),
     ]
 
     for task_id, reason in reasons:

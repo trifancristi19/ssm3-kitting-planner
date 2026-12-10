@@ -1073,5 +1073,221 @@
       "gripper": null,
       "arm": "HOME"
     }
+  },
+  "L-16": {
+    "order_id": "L-16",
+    "kit_id": "RING",
+    "text": "Change GRIN into RING in the kit. Leave the tray as it is.",
+    "target": {
+      "TRAY_1": [],
+      "TRAY_2": [],
+      "TRAY_3": [],
+      "TRAY_4": [],
+      "TRAY_5": [
+        "LETTER_T"
+      ],
+      "TRAY_6": [
+        "LETTER_O"
+      ],
+      "TRAY_7": [
+        "LETTER_S"
+      ],
+      "KIT_1": [
+        "LETTER_R"
+      ],
+      "KIT_2": [
+        "LETTER_I"
+      ],
+      "KIT_3": [
+        "LETTER_N"
+      ],
+      "KIT_4": [
+        "LETTER_G"
+      ],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [],
+    "expected_outcome": "done",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [],
+        "TRAY_2": [],
+        "TRAY_3": [],
+        "TRAY_4": [],
+        "TRAY_5": [
+          "LETTER_T"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [
+          "LETTER_R"
+        ],
+        "KIT_2": [
+          "LETTER_I"
+        ],
+        "KIT_3": [
+          "LETTER_N"
+        ],
+        "KIT_4": [
+          "LETTER_G"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [],
+        "TRAY_2": [],
+        "TRAY_3": [],
+        "TRAY_4": [],
+        "TRAY_5": [
+          "LETTER_T"
+        ],
+        "TRAY_6": [
+          "LETTER_O"
+        ],
+        "TRAY_7": [
+          "LETTER_S"
+        ],
+        "KIT_1": [
+          "LETTER_G"
+        ],
+        "KIT_2": [
+          "LETTER_R"
+        ],
+        "KIT_3": [
+          "LETTER_I"
+        ],
+        "KIT_4": [
+          "LETTER_N"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
+  },
+  "L-17": {
+    "order_id": "L-17",
+    "kit_id": "",
+    "text": "Move the N tile from KIT_4 to TRAY_2.",
+    "target": {
+      "TRAY_1": [
+        "LETTER_O"
+      ],
+      "TRAY_2": [
+        "LETTER_N"
+      ],
+      "TRAY_3": [
+        "LETTER_S"
+      ],
+      "TRAY_4": [
+        "LETTER_T"
+      ],
+      "TRAY_5": [],
+      "TRAY_6": [],
+      "TRAY_7": [],
+      "KIT_1": [
+        "LETTER_G"
+      ],
+      "KIT_2": [
+        "LETTER_R"
+      ],
+      "KIT_3": [
+        "LETTER_I"
+      ],
+      "KIT_4": [],
+      "KIT_5": [],
+      "KIT_6": [],
+      "KIT_7": []
+    },
+    "protected": [
+      "KIT_4"
+    ],
+    "expected_outcome": "refuse",
+    "expected_tray": {
+      "slots": {
+        "TRAY_1": [
+          "LETTER_O"
+        ],
+        "TRAY_2": [],
+        "TRAY_3": [
+          "LETTER_S"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_G"
+        ],
+        "KIT_2": [
+          "LETTER_R"
+        ],
+        "KIT_3": [
+          "LETTER_I"
+        ],
+        "KIT_4": [
+          "LETTER_N"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": []
+    },
+    "operator_answers": [],
+    "initial_state": {
+      "bins": {},
+      "slots": {
+        "TRAY_1": [
+          "LETTER_O"
+        ],
+        "TRAY_2": [],
+        "TRAY_3": [
+          "LETTER_S"
+        ],
+        "TRAY_4": [
+          "LETTER_T"
+        ],
+        "TRAY_5": [],
+        "TRAY_6": [],
+        "TRAY_7": [],
+        "KIT_1": [
+          "LETTER_G"
+        ],
+        "KIT_2": [
+          "LETTER_R"
+        ],
+        "KIT_3": [
+          "LETTER_I"
+        ],
+        "KIT_4": [
+          "LETTER_N"
+        ],
+        "KIT_5": [],
+        "KIT_6": [],
+        "KIT_7": []
+      },
+      "return": [],
+      "gripper": null,
+      "arm": "HOME"
+    }
   }
 }

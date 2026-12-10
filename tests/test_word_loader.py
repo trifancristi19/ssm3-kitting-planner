@@ -105,7 +105,7 @@ def test_explicit_letter_recipe_still_takes_precedence(letter_capability, ring_t
 
 def test_word_task_ids_match_the_baseline_targets(letter_capability):
     expected = {"L-01": "RING", "L-02": "SORT", "L-03": "STING", "L-06": "GRIN",
-                "L-07": "STORING", "L-08": "GRIN", "L-15": "SNORT"}
+                "L-07": "STORING", "L-08": "GRIN", "L-15": "SNORT", "L-16": "RING"}
     tasks = load_tasks(CONFIG / "task_set_letters_dev.json", letter_capability)
     tasks.update(load_tasks(CONFIG / "task_set_letters_eval.json", letter_capability))
     assert {key: task["kit_id"] for key, task in tasks.items() if task["kit_id"]} == expected
@@ -114,7 +114,7 @@ def test_word_task_ids_match_the_baseline_targets(letter_capability):
         assert word_target(word, task["initial_state"], letter_capability) == task["target"]
 
 
-@pytest.mark.parametrize("split, count", [("dev", 10), ("eval", 5)])
+@pytest.mark.parametrize("split, count", [("dev", 12), ("eval", 5)])
 def test_letter_study_cli_and_evaluator(letter_capability, split, count, tmp_path):
     tasks_path = CONFIG / f"task_set_letters_{split}.json"
     tasks = load_tasks(tasks_path, letter_capability)
