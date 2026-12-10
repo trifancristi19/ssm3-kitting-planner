@@ -98,18 +98,21 @@ def step_budget(capability, expected_plan=None):
     return capability["limits"]["max_steps"]
 
 
-def run_with_provider_repeats(run):
+def run_with_provider_repeats(run, stop=None):
     """Call run(). After a ProviderLimit, repeat it at most PROVIDER_REPEATS times.
 
     Returns {"status": "done" or "not run", "result": ..., "attempts": n}. A run
     marked not run is done later, as in the model tests (Chapter 9). run must start
-    from a fresh cell and a fresh log every time it is called.
+    from a fresh cell and a fresh log every time it is called. When stop() is true
+    after a provider limit, such as after a daily limit, the run is not run at once,
+    because a repeat cannot succeed (proposal).
     """
     for attempt in range(1, PROVIDER_REPEATS + 2):
         try:
             return {"status": "done", "result": run(), "attempts": attempt}
         except ProviderLimit:
-            continue
+            if stop is not None and stop():
+                return {"status": "not run", "result": None, "attempts": attempt}
     return {"status": "not run", "result": None, "attempts": PROVIDER_REPEATS + 1}
 
 

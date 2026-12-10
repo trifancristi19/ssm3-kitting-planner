@@ -45,7 +45,23 @@ dropped in #16 and its pick failure case moved here.
   subfolder never pools two cases or two conditions (proposal).
 - The runner refuses to write into a folder that already holds a log of the same
   run, in any subfolder, because a log is appended to and two studies in one file
-  would count as one run. Redo not-run runs in a new folder.
+  would count as one run. --resume continues a study in its own folder instead:
+  finished runs are kept, and runs that are not run or skipped run again with the
+  next attempt numbers, so a study can span several days of a free-tier limit. A
+  new study writes study.json with its runs, tasks, capability, recipes, start
+  states, model settings and prompt versions, and a resume with any of them
+  changed is refused. A new study refuses a folder that already holds a
+  study.json, so two studies never share one folder. A resume is refused too
+  while the folder holds a log that manifest.json does not list (a run that was
+  cut off) or manifest.json lists a log that is gone. manifest.json stores the
+  log paths relative to the folder, so a study folder can be moved or continued
+  by a teammate (proposal).
+- When the provider asks for a longer wait than 120 seconds, such as a daily
+  limit, the run that hit it ends not run at once, so the provider-limit count
+  equals the real limit replies, and the remaining language model runs are
+  skipped with that reason, to be resumed later with --resume. The wait is read
+  from the retry-after header, else from a wait named in the reply text, such as
+  "try again in 7m12s" (proposal).
 
 Every model call uses the free-tier limit of the key's owner, so the command line
 prints how many runs and at most how many model calls a study needs, and starts the
@@ -66,6 +82,7 @@ neither does cmd.
 """
 
 import argparse
+import hashlib
 import itertools
 import json
 import time
@@ -152,13 +169,20 @@ def llm_planner_factory(settings, delay=DELAY, sleep=time.sleep):
     model calls. After a provider limit with a wait of 0 to MAX_PROVIDER_WAIT seconds, the next model call waits
     that long plus one second, so the next attempt does not use itself up at once. The wait comes before the next
     call, not after the limit, so a run that is already lost, or the end of the study, waits for nothing.
+
+    A longer wait, such as a daily limit, is not waited for. make.long_wait() then gives the seconds the provider
+    asked for, so run_study ends that run at once and stops the language model runs. Any later call raises the
+    same provider limit without a model call, because the limit holds for the rest of the study (proposal).
     """
-    calls = {"n": 0, "wait": 0}
+    calls = {"n": 0, "wait": 0, "long_wait": None}
 
     def make(order, approach, condition):
         inner = planner_module.llm_planner(settings, function_detail=CONDITIONS[condition])
 
         def plan(*args):
+            if calls["long_wait"] is not None:
+                raise ProviderLimit(f"not called: the provider asked to wait {calls['long_wait']:.0f} seconds",
+                                    retry_after=calls["long_wait"])
             wait = max(delay if calls["n"] else 0, calls["wait"])
             if wait:
                 sleep(wait)
@@ -168,10 +192,13 @@ def llm_planner_factory(settings, delay=DELAY, sleep=time.sleep):
             except ProviderLimit as error:
                 if error.retry_after is not None and 0 <= error.retry_after <= MAX_PROVIDER_WAIT:
                     calls["wait"] = error.retry_after + 1
+                elif error.retry_after is not None and error.retry_after > MAX_PROVIDER_WAIT:
+                    calls["long_wait"] = error.retry_after
                 raise
 
         return plan
 
+    make.long_wait = lambda: calls["long_wait"]
     return make
 
 
@@ -235,14 +262,16 @@ def _existing_logs(log_dir, runs):
 
 
 def run_one(task, approach, condition, case, rep, *, capability, log_dir, planner, info, recipes=None,
-            initial_states=None):
+            initial_states=None, first_attempt=1, stop_repeats=None):
     """Run one task once with one approach, repeated after a provider limit (DD21). Returns the manifest entry.
 
     A ModelAccessError, a key that is missing or refused, deletes the logs of this run and is raised again, so the
     runner skips the run without leaving a half log in the folder. Any provider limits hit before the refused key
-    are kept on the error (error.provider_limits) so run_study can record them in manifest.json.
+    are kept on the error (error.provider_limits) so run_study can record them in manifest.json. first_attempt is
+    the number of the first attempt, higher than 1 when a resumed study repeats a run that already has logs.
+    stop_repeats() true after a provider limit ends the run at once (run_with_provider_repeats).
     """
-    attempts = itertools.count(1)
+    attempts = itertools.count(first_attempt)
     budget_plan = expected_plan(task, capability, recipes, initial_states)
     state = start_state(task, initial_states)
     logs = []
@@ -262,7 +291,7 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
                          info={**info, "condition": condition, "case": case, "repetition": rep, "attempt": number})
 
     try:
-        result = run_with_provider_repeats(attempt)
+        result = run_with_provider_repeats(attempt, stop=stop_repeats)
     except planner_module.ModelAccessError as error:
         error.provider_limits = sum(len(log.of_kind("provider_limit")) for log in logs)
         for log in logs:
@@ -277,61 +306,189 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
             "planner_calls": summary.get("planner_calls"), "logs": [str(log.path) for log in logs]}
 
 
-def _write_manifest(path, earlier, manifest):
-    path.write_text(json.dumps(earlier + manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+def _run_key(entry):
+    return (entry["order_id"], entry["approach"], entry.get("condition", "default"), entry.get("case", "clean"),
+            entry["repetition"])
+
+
+def _merged(earlier, manifest):
+    """The earlier manifest with the entries of repeated runs replaced in place and new runs added at the end."""
+    new = {_run_key(entry): entry for entry in manifest}
+    kept = [new.pop(_run_key(entry), entry) for entry in earlier]
+    return kept + list(new.values())
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def study_record(tasks, capability, runs, info, conditions, recipes=None, initial_states=None):
+    """What a resumed study must share with the first one, as written to study.json: every planned run, the tasks,
+    the capability, the recipe table (the word table in the letter cell) and the start states (as digests), the
+    planner settings of the language model runs and the prompt versions."""
+    return json.loads(json.dumps({
+        "runs": [list(run) for run in runs], "tasks": _digest(tasks), "capability": _digest(capability),
+        "recipes": _digest(recipes), "initial_states": _digest(initial_states),
+        "planner": info, "prompt_versions": {condition: prompt_label(condition) for condition in conditions},
+    }, default=str))
+
+
+def _short(names):
+    return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+
+
+def resume_plan(log_dir, runs, record):
+    """For a resumed study: (earlier manifest, last entry per run, runs left to do).
+
+    The study must have the same record as the first one (study_record, kept in study.json), so a resumed study
+    never changes its model, prompt, tasks, capability or runs halfway. A run whose last entry in manifest.json is
+    done is finished and is not run again. Every other run is left to do: not run after a provider limit, skipped,
+    or not reached yet. A log of one of the runs that manifest.json does not list belongs to a run that was cut off
+    in the middle. It is refused, so a half run is never scored and never appended to. So is a log that
+    manifest.json lists but that is gone, because the tables at the end would fail on it (proposal).
+    """
+    log_dir = Path(log_dir)
+    path, record_path = log_dir / "manifest.json", log_dir / "study.json"
+    if not path.exists():
+        raise ValueError(f"{log_dir} holds no manifest.json, so there is no study to resume")
+    if not record_path.exists():
+        raise ValueError(f"{log_dir} holds no study.json, the record of its settings (the study was made before "
+                         "--resume), so it cannot be resumed. Start a new log folder.")
+    first = json.loads(record_path.read_text(encoding="utf-8"))
+    changed = [key for key in sorted(record.keys() | first.keys()) if record.get(key) != first.get(key)]
+    if changed:
+        hint = (" The first study ran the language model and this one runs the baseline only (no key, or --no-llm)."
+                if record.get("planner") is None and first.get("planner") is not None else "")
+        raise ValueError(f"This study differs from the one in {log_dir} ({', '.join(changed)}).{hint} Resume with "
+                         "the same command, files and model, or start a new log folder.")
+    earlier = read_manifest(log_dir)
+    last = {_run_key(entry): entry for entry in earlier}
+    listed = {Path(log).name for entry in earlier for log in entry.get("logs", [])}
+    half = [name for name in _existing_logs(log_dir, runs) if name not in listed]
+    if half:
+        raise ValueError(f"{log_dir} holds logs that manifest.json does not list ({_short(half)}), from runs that "
+                         "were cut off. Move them out of the folder, then resume.")
+    planned = set(runs)
+    gone = [Path(log).name for entry in earlier if _run_key(entry) in planned for log in entry.get("logs", [])
+            if not Path(log).exists()]
+    if gone:
+        raise ValueError(f"manifest.json in {log_dir} lists logs that are gone ({_short(gone)}). Put them back, "
+                         "then resume.")
+    return earlier, last, [run for run in runs if last.get(run, {}).get("status") != "done"]
+
+
+def _relative(log, log_dir):
+    try:
+        return Path(log).relative_to(log_dir).as_posix()
+    except ValueError:
+        return str(log)
+
+
+def _write_manifest(path, entries):
+    # The logs are stored relative to the log folder, so a study folder can be moved or continued by a teammate.
+    entries = [{**entry, "logs": [_relative(log, path.parent) for log in entry["logs"]]} if "logs" in entry else entry
+               for entry in entries]
+    path.write_text(json.dumps(entries, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def read_manifest(log_dir):
+    """The entries of manifest.json in log_dir, with every log path made absolute again (manifests written before the
+    relative paths keep their absolute ones)."""
+    log_dir = Path(log_dir).resolve()
+    entries = json.loads((log_dir / "manifest.json").read_text(encoding="utf-8"))
+    return [{**entry, "logs": [log if Path(log).is_absolute() else str(log_dir / log) for log in entry["logs"]]}
+            if "logs" in entry else entry for entry in entries]
 
 
 def run_study(tasks, capability, *, approaches=APPROACHES, conditions=("default",), cases=("clean",),
               reps=REPETITIONS, log_dir=DEFAULT_LOG_DIR, make_planner=None, info=None, recipes=None,
-              initial_states=None, out=print):
+              initial_states=None, out=print, resume=False):
     """Run the study and return the manifest, one entry per run.
 
     make_planner(order, approach, condition) returns the planner of a language model run, from the plain-language
     view of the order only. Without it, only the baseline runs. A ModelAccessError skips the remaining language
-    model runs with the reason, and the run it stopped leaves no log. The logs go into one subfolder per case and
-    condition (log_folder). The manifest, manifest.json (not .jsonl, so "*.jsonl" in the folder holds only run
-    logs), is written after every run, so an interrupted study keeps it.
+    model runs with the reason, and the run it stopped leaves no log. So does a run that ends not run while the
+    provider asks for a longer wait than MAX_PROVIDER_WAIT, such as a daily limit (make_planner.long_wait). The logs
+    go into one subfolder per case and condition (log_folder). The manifest, manifest.json (not .jsonl, so "*.jsonl"
+    in the folder holds only run logs), is written after every run, so an interrupted study keeps it.
+
+    With resume, the study continues in the folder of an earlier one with the same settings (resume_plan): finished
+    runs are kept, and every other run is run again with the next attempt numbers, so no log is written twice. Its
+    entry keeps the earlier logs, attempts and provider limits. A resumed study returns the entries of its own runs
+    from the whole manifest, so the tables cover every run of the study and no run of another study in the folder.
+    A new study writes its record to study.json, and refuses a folder that already holds one, so a run is never
+    listed twice in one manifest.
     """
-    log_dir = Path(log_dir)
-    log_dir.mkdir(parents=True, exist_ok=True)
+    # Absolute, so the log paths a study returns hold from any working folder. manifest.json stores them relative.
+    log_dir = Path(log_dir).resolve()
     if make_planner is None:
         approaches = [approach for approach in approaches if approach == BASELINE]
     runs = plan_runs(tasks, approaches, conditions, reps, cases)
-    clash = _existing_logs(log_dir, runs)
-    if clash:
-        raise ValueError(f"{log_dir} already holds logs of these runs ({', '.join(clash[:3])}"
-                         f"{', ...' if len(clash) > 3 else ''}). Use a new log folder.")
+    record_now = study_record(tasks, capability, runs, info, conditions, recipes, initial_states)
     path = log_dir / "manifest.json"
-    earlier = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if resume:
+        earlier, last, runs = resume_plan(log_dir, runs, record_now)
+        own = {_run_key(entry) for entry in earlier} & set(plan_runs(tasks, approaches, conditions, reps, cases))
+    else:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        clash = _existing_logs(log_dir, runs)
+        if clash:
+            raise ValueError(f"{log_dir} already holds logs of these runs ({_short(clash)}). Use a new log folder, "
+                             "or continue that study with --resume.")
+        if (log_dir / "study.json").exists():
+            raise ValueError(f"{log_dir} already holds a study (study.json). Continue it with --resume, or use a "
+                             "new log folder.")
+        earlier = read_manifest(log_dir) if path.exists() else []
+        last = {}
+        (log_dir / "study.json").write_text(json.dumps(record_now, indent=1) + "\n", encoding="utf-8")
     manifest, skipped = [], None
+
+    def record(entry):
+        before = last.get(_run_key(entry))
+        if before:
+            entry = {**entry, "attempts": before.get("attempts", 0) + entry.get("attempts", 0),
+                     "provider_limits": before.get("provider_limits", 0) + entry["provider_limits"],
+                     "logs": before.get("logs", []) + entry["logs"]}
+        manifest.append(entry)
+        _write_manifest(path, _merged(earlier, manifest) if resume else earlier + manifest)
+        return entry
+
     for task_id, approach, condition, case, rep in runs:
         task = tasks[task_id]
         head = {"order_id": task_id, "approach": approach, "condition": condition, "case": case, "repetition": rep}
         if approach != BASELINE and skipped:
-            manifest.append({**head, "status": "skipped", "reason": skipped, "provider_limits": 0, "logs": []})
-            _write_manifest(path, earlier, manifest)
+            record({**head, "status": "skipped", "reason": skipped, "attempts": 0, "provider_limits": 0, "logs": []})
             continue
         if approach == BASELINE:
             planner, run_info = baseline_planner(task, recipes), {"approach": approach, "planner": "baseline"}
         else:
             planner = make_planner(planner_order(task), approach, condition)
             run_info = {"approach": approach, **(info or {}), "prompt_version": prompt_label(condition)}
+        before = last.get((task_id, approach, condition, case, rep))
         try:
             entry = run_one(task, approach, condition, case, rep, capability=capability,
                             log_dir=log_folder(log_dir, case, condition),
-                            planner=planner, info=run_info, recipes=recipes, initial_states=initial_states)
+                            planner=planner, info=run_info, recipes=recipes, initial_states=initial_states,
+                            first_attempt=len(before.get("logs", [])) + 1 if before else 1,
+                            stop_repeats=None if approach == BASELINE else getattr(make_planner, "long_wait", None))
         except planner_module.ModelAccessError as error:
             skipped = f"the language model cannot be used: {error}"
             out(f"Skipping the language model runs, {skipped}")
-            manifest.append({**head, "status": "skipped", "reason": skipped,
-                             "provider_limits": getattr(error, "provider_limits", 0), "logs": []})
-            _write_manifest(path, earlier, manifest)
+            record({**head, "status": "skipped", "reason": skipped, "attempts": 0,
+                    "provider_limits": getattr(error, "provider_limits", 0), "logs": []})
             continue
-        manifest.append(entry)
-        _write_manifest(path, earlier, manifest)
+        entry = record(entry)
         out(f"{task_id:<12} {approach:<12} {condition:<8} {case:<12} rep {rep}: {entry['status']}, "
             f"{entry['outcome'] or '-'}" + (f" ({entry['attempts']} attempts)" if entry["attempts"] > 1 else ""))
-    return manifest
+        wait = getattr(make_planner, "long_wait", lambda: None)()
+        if entry["status"] == "not run" and wait:
+            skipped = (f"the provider asked to wait {wait:.0f} seconds, longer than {MAX_PROVIDER_WAIT} (a daily "
+                       "limit). Run the same command again with --resume once the limit is reset")
+            out(f"Stopping the language model runs: {skipped}")
+    if not resume:
+        return manifest
+    own |= {_run_key(entry) for entry in manifest}
+    return [entry for entry in _merged(earlier, manifest) if _run_key(entry) in own]
 
 
 def section(case, condition):
@@ -379,7 +536,11 @@ def main(argv=None, out=print, sleep=time.sleep):
                         help="clean, and pick-failure for the recovery measure")
     parser.add_argument("--reps", type=int, default=REPETITIONS, help=f"repetitions per run ({REPETITIONS})")
     parser.add_argument("--only", nargs="+", metavar="ORDER_ID", help="run only these tasks")
-    parser.add_argument("--log-dir", help="new folder for the run logs (study_logs/<date-time> by default)")
+    parser.add_argument("--log-dir", help="folder for the run logs: a new one (study_logs/<date-time> by default), "
+                                          "or with --resume the folder of the study to continue")
+    parser.add_argument("--resume", action="store_true",
+                        help="continue the study in --log-dir with the same settings: finished runs are kept, runs "
+                             "stopped by a provider limit or skipped run again")
     parser.add_argument("--no-llm", action="store_true", help="run the baseline only, no model call")
     parser.add_argument("--local", action="store_true", help="use a local model through Ollama instead of Groq")
     parser.add_argument("--model", help="model ID, by default the one in planner.DEFAULT_SETTINGS")
@@ -388,6 +549,9 @@ def main(argv=None, out=print, sleep=time.sleep):
     args = parser.parse_args(argv)
     if args.reps < 1:
         raise SystemExit("--reps must be at least 1")
+    if args.resume and not args.log_dir:
+        raise SystemExit("--resume needs --log-dir, the folder of the study to continue")
+    log_dir = Path(args.log_dir) if args.log_dir else DEFAULT_LOG_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
 
     try:
         capability = load_capability(args.capability)
@@ -410,6 +574,18 @@ def main(argv=None, out=print, sleep=time.sleep):
     if args.no_llm:
         approaches = [BASELINE]
 
+    def planned(approaches, info):
+        # The runs the study still makes: all of them, or for --resume only those not finished in --log-dir.
+        runs = plan_runs(tasks, approaches, args.conditions, args.reps, args.cases)
+        if not args.resume:
+            return runs
+        try:
+            record = study_record(tasks, capability, runs, info, args.conditions, recipes, initial_states)
+            return resume_plan(log_dir, runs, record)[2]
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+
+    left = " left" if args.resume else ""
     make_planner, info = None, None
     if any(approach in LLM_APPROACHES for approach in approaches):
         settings = planner_module.settings_for(args.local, args.model)
@@ -419,26 +595,28 @@ def main(argv=None, out=print, sleep=time.sleep):
             out(f"The language model cannot be used ({error}), so only the baseline runs.")
             approaches = [BASELINE]
         else:
-            runs = plan_runs(tasks, approaches, args.conditions, args.reps, args.cases)
+            info = {"planner": "llm", "model": settings["model"], "provider": settings["provider"],
+                    "settings": {key: value for key, value in settings.items() if key != "base_url"}}
+            runs = planned(approaches, info)
             calls = model_call_bound(tasks, runs, capability, recipes, initial_states)
-            out(f"{len(tasks)} tasks, {len(runs)} runs, at most {calls} model calls (without provider repeats).")
+            out(f"{len(tasks)} tasks, {len(runs)} runs{left}, at most {calls} model calls (without provider "
+                "repeats).")
             if not args.yes:
                 out(f"The language model runs use the free-tier limit of {planner_module.provider_name(settings)}. "
                     "Run again with --yes to start them, or with --no-llm for the baseline only.")
                 return []
             delay = args.delay if args.delay is not None else (0 if args.local else DELAY)
             make_planner = llm_planner_factory(settings, delay, sleep)
-            info = {"planner": "llm", "model": settings["model"], "provider": settings["provider"],
-                    "settings": {key: value for key, value in settings.items() if key != "base_url"}}
     if make_planner is None:
-        runs = plan_runs(tasks, approaches, args.conditions, args.reps, args.cases)
-        out(f"{len(tasks)} tasks, {len(runs)} runs, no model calls (baseline only).")
+        info = None
+        runs = planned(approaches, info)
+        out(f"{len(tasks)} tasks, {len(runs)} runs{left}, no model calls (baseline only).")
 
-    log_dir = Path(args.log_dir) if args.log_dir else DEFAULT_LOG_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
         manifest = run_study(tasks, capability, approaches=approaches, conditions=args.conditions,
                              cases=args.cases, reps=args.reps, log_dir=log_dir, make_planner=make_planner,
-                             info=info, recipes=recipes, initial_states=initial_states, out=out)
+                             info=info, recipes=recipes, initial_states=initial_states, out=out,
+                             resume=args.resume)
     except ValueError as error:
         raise SystemExit(str(error)) from None
     out(f"Run logs (one subfolder per case and condition) and manifest.json are in {log_dir.resolve()}")
@@ -450,4 +628,5 @@ def main(argv=None, out=print, sleep=time.sleep):
 
 __all__ = ["APPROACHES", "CASES", "CONDITIONS", "ProviderLimit", "REPETITIONS", "baseline_planner", "evaluate",
            "expected_plan", "llm_planner_factory", "log_folder", "main", "model_call_bound", "plan_runs",
-           "prompt_label", "run_one", "run_study", "section", "start_state"]
+           "prompt_label", "read_manifest", "resume_plan", "run_one", "run_study", "section", "start_state",
+           "study_record"]
