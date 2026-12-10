@@ -649,6 +649,55 @@ RING = [step for number, letter in enumerate("RING", start=1) for step in (
     {"function": "place", "args": {"part": f"LETTER_{letter}", "slot": f"KIT_{number}"}})]
 
 
+# A run log of the coarse library of the pilot (DD12, DD22): pick and place move the arm themselves, so no move_to.
+
+def coarse_ring_log(tmp_path, library="coarse"):
+    """A closed-loop run log of RING on the SORTING station with the coarse plan. library None names no library."""
+    log = RunLog("coarse-ring", folder=tmp_path)
+    log.event("run_start", order_id="L-01", instruction="Spell the word RING in the kit.", variant="closed loop",
+              **({"library": library} if library else {}))
+    for number, step in enumerate((step for step in RING if step["function"] != "move_to"), start=1):
+        log.event("step_result", step=number, function=step["function"], args=step["args"], status="success",
+                  message="", state={})
+    return log.path
+
+
+def test_library_from_log_reads_run_start_and_defaults_to_fine(tmp_path):
+    assert robodk_program.library_from_log(coarse_ring_log(tmp_path)) == "coarse"
+    assert robodk_program.library_from_log(coarse_ring_log(tmp_path / "old", library=None)) == "fine"
+    with pytest.raises(PlanRefused, match="names the library 'medium'"):
+        robodk_program.library_from_log(coarse_ring_log(tmp_path / "bad", library="medium"))
+
+
+def test_write_program_checks_a_coarse_plan_with_the_coarse_library(tmp_path):
+    capability = capability_from_station(SORTING_STATION, None)
+    state = state_from_station(SORTING_STATION, None, capability)
+    plan = [step for step in RING if step["function"] != "move_to"]
+    with pytest.raises(PlanRefused, match="ARM_NOT_THERE"):
+        write_program(plan, state, capability, "RING", folder=tmp_path)
+    path = write_program(plan, state, capability, "RING", folder=tmp_path, library="coarse")
+    assert "The kit will read: RING" in path.read_text(encoding="utf-8")
+    assert robodk_program.final_state(plan, state, capability, "coarse")["slots"]["KIT_1"] == ["LETTER_R"]
+
+
+def test_run_script_repeats_a_coarse_run_log(tmp_path, monkeypatch, capsys):
+    # Review of #34: robodk_run.py --log checked a coarse log with the fine library and refused it at step 1.
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    fake_cell_module(FakeCell(SORTING_STATION), monkeypatch)
+    assert load_run_script().main(["--log", str(coarse_ring_log(tmp_path)), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert '("pick", "LETTER_R", "TRAY_3")' in out and "The kit will read: RING" in out
+    assert "move_to" not in out
+    assert len(list((tmp_path / "programs").iterdir())) == 1
+
+
+def test_run_script_refuses_a_coarse_plan_in_a_log_that_names_no_library(tmp_path, monkeypatch):
+    monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
+    fake_cell_module(FakeCell(SORTING_STATION), monkeypatch)
+    with pytest.raises(SystemExit, match="Not run: .*ARM_NOT_THERE"):
+        load_run_script().main(["--log", str(coarse_ring_log(tmp_path, library=None)), "--dry-run"])
+
+
 def test_run_script_checks_against_the_letter_capability_file_by_default(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(robodk_program, "PROGRAM_FOLDER", tmp_path / "programs")
     fake_cell_module(FakeCell(SORTING_STATION), monkeypatch)

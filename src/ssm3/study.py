@@ -20,10 +20,13 @@ dropped in #16 and its pick failure case moved here.
   DD24). It skips the ambiguity question (DD25), so its order text is left empty. A
   target that breaks a rule of the cell (DD25) or that cannot be built is refused by
   the baseline itself (proposal).
-- Conditions are the pilot conditions of DD22: "default", and "names", the prompt
-  that lists only the function names. The pilot runs "names" with the closed loop
-  only (DD22), and its runs carry the prompt version "<version>+names", so the
-  evaluator keeps them apart. The coarser library is not built yet.
+- Conditions are the pilot conditions of DD22: "default", "names", the prompt
+  that lists only the function names, and "coarse", the coarser library of DD12, in
+  which pick and place move the arm themselves and a plan has no move_to. The pilot
+  runs "names" and "coarse" with the closed loop only (DD22), and their runs carry the
+  prompt version "<version>+names" or "<version>+coarse", so the evaluator keeps them
+  apart. Each condition changes one factor: names the function text of the prompt,
+  coarse the library of the prompt, the checker and the cell.
 - Cases: "clean", and "pick-failure", where the gripper misses the first pick of
   the run (an armed fault, FR11), so the recovery measure has runs to measure. A
   refuse task never picks, so it only runs clean. The evaluator scores every case
@@ -31,7 +34,9 @@ dropped in #16 and its pick failure case moved here.
   approaches that cannot recover. It also scores the names condition apart from
   the default runs, so the pilot never moves the main comparison (DD22).
 - The step budget of a task is twice the baseline plan for a task the baseline can
-  build, else max_steps of the capability file (DD14, DD21, proposal).
+  build, else max_steps of the capability file (DD14, DD21, DD49). The coarse
+  condition keeps the budget of the default, from the baseline plan with its move_to
+  steps, so only the library changes between the two (proposal, OD19).
 - A run that hits a provider limit is repeated at most three times from a fresh cell,
   each attempt with its own log, and is marked not run after that (DD21). When the
   provider says how long to wait (0 to 120 seconds), the runner waits that long plus
@@ -110,9 +115,11 @@ DEFAULT_LOG_DIR = ROOT / "study_logs"
 BASELINE, OPEN, CLOSED = "baseline", "open loop", "closed loop"
 APPROACHES = (BASELINE, OPEN, CLOSED)
 LLM_APPROACHES = (OPEN, CLOSED)
-# The pilot conditions of DD22, as the function_detail of the prompt builder, and the loops each one runs with.
-CONDITIONS = {"default": "full", "names": "names"}
-CONDITION_LOOPS = {"default": LLM_APPROACHES, "names": (CLOSED,)}
+# The pilot conditions of DD22, as the function_detail of the prompt builder, the function library of each one
+# (DD12) and the loops each one runs with.
+CONDITIONS = {"default": "full", "names": "names", "coarse": "full"}
+CONDITION_LIBRARY = {"default": "fine", "names": "fine", "coarse": "coarse"}
+CONDITION_LOOPS = {"default": LLM_APPROACHES, "names": (CLOSED,), "coarse": (CLOSED,)}
 # The cases: faults armed for the run (FR11). A pick failure makes the first pick of the run fail.
 CASES = {"clean": (), "pick-failure": ("pick_failure",)}
 # Five repetitions per task and condition (Chapter 8, proposal).
@@ -177,7 +184,8 @@ def llm_planner_factory(settings, delay=DELAY, sleep=time.sleep):
     calls = {"n": 0, "wait": 0, "long_wait": None}
 
     def make(order, approach, condition):
-        inner = planner_module.llm_planner(settings, function_detail=CONDITIONS[condition])
+        inner = planner_module.llm_planner(settings, function_detail=CONDITIONS[condition],
+                                           library=CONDITION_LIBRARY[condition])
 
         def plan(*args):
             if calls["long_wait"] is not None:
@@ -288,6 +296,7 @@ def run_one(task, approach, condition, case, rep, *, capability, log_dir, planne
         return run_order(order, approach, planner=planner, cell=SimulatedCell(capability, state),
                          operator=ScriptedOperator(task.get("operator_answers", [])), log=log,
                          protected=task["protected"], expected_plan=budget_plan, faults=CASES[case],
+                         library=CONDITION_LIBRARY[condition],
                          info={**info, "condition": condition, "case": case, "repetition": rep, "attempt": number})
 
     try:
@@ -530,8 +539,9 @@ def main(argv=None, out=print, sleep=time.sleep):
                         help="which approaches to run. Without a key the open and closed loop are left out "
                              "and only the baseline runs, also when it was not asked for")
     parser.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS), default=["default"],
-                        help="pilot conditions of DD22. names runs with the closed loop only. The baseline, when "
-                             "it is among the approaches, runs once per case and repetition, whatever the conditions")
+                        help="pilot conditions of DD22. names and coarse run with the closed loop only. The baseline, "
+                             "when it is among the approaches, runs once per case and repetition, whatever the "
+                             "conditions")
     parser.add_argument("--cases", nargs="+", choices=tuple(CASES), default=["clean"],
                         help="clean, and pick-failure for the recovery measure")
     parser.add_argument("--reps", type=int, default=REPETITIONS, help=f"repetitions per run ({REPETITIONS})")
@@ -626,7 +636,7 @@ def main(argv=None, out=print, sleep=time.sleep):
     return manifest
 
 
-__all__ = ["APPROACHES", "CASES", "CONDITIONS", "ProviderLimit", "REPETITIONS", "baseline_planner", "evaluate",
-           "expected_plan", "llm_planner_factory", "log_folder", "main", "model_call_bound", "plan_runs",
+__all__ = ["APPROACHES", "CASES", "CONDITIONS", "CONDITION_LIBRARY", "ProviderLimit", "REPETITIONS", "baseline_planner",
+           "evaluate", "expected_plan", "llm_planner_factory", "log_folder", "main", "model_call_bound", "plan_runs",
            "prompt_label", "read_manifest", "resume_plan", "run_one", "run_study", "section", "start_state",
            "study_record"]

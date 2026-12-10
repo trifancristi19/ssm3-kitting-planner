@@ -42,13 +42,19 @@ order_check.py, so the closed loop does not ask the same question again (DD25). 
 number of rejected plans before the operator is asked belongs to the orchestrator
 (DD13). The order of the checks is the format, the target, the steps of Table 9 and
 then the end of the plan (proposal).
+
+The checker replays a plan with the functions of one library (DD12, DD22), fine by
+default. In the coarse library pick and place move the arm themselves, so a plan may
+only use pick, place and locate. A move_to step gets UNKNOWN_FUNCTION, and its reason
+says why, so the closed loop can plan again without it. Every other check is the same.
 """
 
 from ssm3 import functions
 from ssm3.capability import part_kinds, same_parts
 from ssm3.cell import SimulatedCell
 
-# The four functions a plan may use, with their arguments (DD11). ask_operator is never part of a plan.
+# The four functions a plan may use, with their arguments (DD11). ask_operator is never part of a plan. The
+# coarse library offers only some of them (functions.PLAN_FUNCTIONS_OF).
 PLAN_FUNCTIONS = {
     "move_to": ({"position"}, set()),
     "pick": ({"part", "source"}, set()),
@@ -130,16 +136,25 @@ def _end_problem(final, target, kinds):
     return ("After the plan " + ", ".join(problems)) if problems else None
 
 
-def check(plan, state, capability, protected=(), target=None, fixed_target=None):
+def _unknown_function_reason(name, library):
+    if library == "coarse" and name == "move_to":
+        return "move_to is not in the library: pick and place move the arm themselves"
+    return f"{name} is not in the library"
+
+
+def check(plan, state, capability, protected=(), target=None, fixed_target=None, library="fine"):
     """Check a plan against the capability file and the latest cell state.
 
     plan is the list under "plan" in the planner response (Chapter 6). protected
     lists the slots the order keeps unchanged. target is the full tray the order asks
     for (DD25), and fixed_target the target this run already holds (TARGET_CHANGED).
     Without a target only the steps are checked, as for a test of the steps alone.
+    library is "fine" or "coarse" (functions.LIBRARIES).
     Returns the check result of Table 7 as a dict with verdict, step (counted from 1),
     code and reason. The state that is passed in never changes.
     """
+    if library not in functions.LIBRARIES:
+        raise ValueError(f"unknown library {library!r}, expected one of {functions.LIBRARIES}")
     if not isinstance(plan, list):
         return _verdict("reject", None, "FORMAT", "The plan is not a list of steps")
     kinds = part_kinds(capability)
@@ -160,21 +175,20 @@ def check(plan, state, capability, protected=(), target=None, fixed_target=None)
         if not isinstance(step, dict) or set(step) != {"function", "args"}:
             return _verdict("reject", number, "FORMAT", "A step has exactly the fields function and args")
         name, args = step["function"], step["args"]
-        if not isinstance(name, str) or name not in PLAN_FUNCTIONS:
-            return _verdict("reject", number, "UNKNOWN_FUNCTION", f"{name} is not in the library")
+        if not isinstance(name, str) or name not in functions.PLAN_FUNCTIONS_OF[library]:
+            return _verdict("reject", number, "UNKNOWN_FUNCTION", _unknown_function_reason(name, library))
         problem = _argument_problem(name, args, capability, cell)
         if problem:
             return _verdict("reject", number, *problem)
         touched = args.get("source") if name == "pick" else args.get("slot") if name == "place" else None
         if touched in protected:
             return _verdict("reject", number, "PROTECTED_SLOT", f"{touched} is protected by the order")
-        precondition = getattr(functions, f"{name}_problem", None)
-        found = precondition(cell, **args) if precondition else None
+        found = functions.step_problem(cell, name, args, library)
         if found:
             return _verdict("reject", number, found.code, found.reason)
         if name == "locate":
             continue  # locate only reads the state and has no preconditions (Table 6)
-        result = getattr(functions, name)(cell, **args)
+        result = functions.run_step(cell, name, args, library)
         if result.status != "success":
             raise RuntimeError(f"Step {number} passed its preconditions but returned {result.status}: {result.message}")
     if target is not None:
