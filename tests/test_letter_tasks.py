@@ -78,6 +78,17 @@ def test_the_development_set_mirrors_the_two_behaviours_only_the_evaluation_set_
     assert "protects" in rule_override(task["target"], task["initial_state"], capability, task["protected"])
 
 
+def test_no_development_task_starts_from_the_tray_of_an_evaluation_task():
+    # DD22: the pilot must not see the start state of an evaluation task. L-05 used to share L-08's.
+    capability = load_capability(CONFIG / "capability_letters.json")
+    dev = load_tasks(CONFIG / "task_set_letters_dev.json", capability)
+    evaluation = load_tasks(CONFIG / "task_set_letters_eval.json", capability)
+    evaluation_starts = {order_id: task["initial_state"]["slots"] for order_id, task in evaluation.items()}
+    shared = [(dev_id, eval_id) for dev_id, task in dev.items() for eval_id, slots in evaluation_starts.items()
+              if task["initial_state"]["slots"] == slots]
+    assert shared == []
+
+
 def test_letter_refusal_reasons():
     capability = load_capability(
         CONFIG / "capability_letters.json"

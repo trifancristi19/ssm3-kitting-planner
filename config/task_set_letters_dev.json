@@ -433,22 +433,22 @@
     "text": "Clear the kit. Put the tiles back on the tray in kit order, using the lowest free tray position each time.",
     "target": {
       "TRAY_1": [
-        "LETTER_S"
-      ],
-      "TRAY_2": [
-        "LETTER_O"
-      ],
-      "TRAY_3": [
-        "LETTER_T"
-      ],
-      "TRAY_4": [
         "LETTER_R"
       ],
-      "TRAY_5": [
+      "TRAY_2": [
+        "LETTER_S"
+      ],
+      "TRAY_3": [
         "LETTER_I"
       ],
-      "TRAY_6": [
+      "TRAY_4": [
+        "LETTER_O"
+      ],
+      "TRAY_5": [
         "LETTER_N"
+      ],
+      "TRAY_6": [
+        "LETTER_T"
       ],
       "TRAY_7": [
         "LETTER_G"
@@ -466,22 +466,22 @@
     "expected_tray": {
       "slots": {
         "TRAY_1": [
-          "LETTER_S"
-        ],
-        "TRAY_2": [
-          "LETTER_O"
-        ],
-        "TRAY_3": [
-          "LETTER_T"
-        ],
-        "TRAY_4": [
           "LETTER_R"
         ],
-        "TRAY_5": [
+        "TRAY_2": [
+          "LETTER_S"
+        ],
+        "TRAY_3": [
           "LETTER_I"
         ],
-        "TRAY_6": [
+        "TRAY_4": [
+          "LETTER_O"
+        ],
+        "TRAY_5": [
           "LETTER_N"
+        ],
+        "TRAY_6": [
+          "LETTER_T"
         ],
         "TRAY_7": [
           "LETTER_G"
@@ -500,18 +500,18 @@
     "initial_state": {
       "bins": {},
       "slots": {
-        "TRAY_1": [
+        "TRAY_1": [],
+        "TRAY_2": [
           "LETTER_S"
         ],
-        "TRAY_2": [
+        "TRAY_3": [],
+        "TRAY_4": [
           "LETTER_O"
         ],
-        "TRAY_3": [
+        "TRAY_5": [],
+        "TRAY_6": [
           "LETTER_T"
         ],
-        "TRAY_4": [],
-        "TRAY_5": [],
-        "TRAY_6": [],
         "TRAY_7": [],
         "KIT_1": [
           "LETTER_R"
