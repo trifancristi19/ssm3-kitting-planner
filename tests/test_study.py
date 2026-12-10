@@ -80,7 +80,7 @@ def test_every_task_runs_with_every_approach_and_repetition(tasks, capability, t
     names = [Path(path).name for e in manifest for path in e["logs"]]
     assert len(names) == len(set(names)) == len(manifest)
     # Only the run logs end in .jsonl, so scripts/evaluate.py can take every *.jsonl of a subfolder.
-    assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == manifest
+    assert study.read_manifest(tmp_path) == manifest
     assert len(list(tmp_path.rglob("*.jsonl"))) == len(manifest)
 
 
@@ -370,6 +370,292 @@ def test_a_folder_with_logs_in_the_old_flat_layout_is_refused_too(tasks, capabil
     (tmp_path / "EX-PLAN-01-baseline-default-clean-r1.jsonl").write_text("{}" + chr(10), encoding="utf-8")
     with pytest.raises(ValueError, match="already holds logs"):
         run({"EX-PLAN-01": tasks["EX-PLAN-01"]}, capability, tmp_path, None, reps=1)
+
+
+def test_resume_runs_again_only_what_did_not_finish_and_keeps_every_log(tasks, capability, tmp_path):
+    # A pilot under a free-tier daily limit spans several days: day one ends with runs not run, day two resumes.
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+
+    def limited(task, text, state, history):
+        raise planner_module.ProviderLimit("429")
+
+    both = ("baseline", "closed loop")
+    run(one, capability, tmp_path, FakeModel(tasks, capability, limited), reps=1, approaches=both)
+    first = study.read_manifest(tmp_path)
+    model = FakeModel(tasks, capability)
+    manifest = run(one, capability, tmp_path, model, reps=1, approaches=both, resume=True)
+    baseline, closed = manifest
+    assert baseline == first[0]
+    assert {seen["approach"] for seen in model.seen} == {"closed loop"}
+    assert (closed["status"], closed["outcome"]) == ("done", "done")
+    assert (closed["attempts"], closed["provider_limits"]) == (5, 4)
+    assert closed["logs"][:4] == first[1]["logs"] and closed["logs"][4].endswith("-attempt-5.jsonl")
+    assert study.read_manifest(tmp_path) == manifest
+    assert len(list(tmp_path.rglob("*.jsonl"))) == 1 + 5
+    results = study.evaluate(manifest, one)["clean"]
+    assert [run["status"] for run in results["runs"] if run["variant"] == "closed loop"] == ["repeated"] * 4 + ["done"]
+    assert (results["summary"]["closed loop"]["not_run"], results["summary"]["closed loop"]["provider_limits_total"]) \
+        == (0, 4)
+
+
+def test_two_days_of_limits_continue_the_attempt_numbers_and_stay_not_run(tasks, capability, tmp_path):
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+
+    def limited(task, text, state, history):
+        raise planner_module.ProviderLimit("429")
+
+    run(one, capability, tmp_path, FakeModel(tasks, capability, limited), reps=1, approaches=("closed loop",))
+    (closed,) = run(one, capability, tmp_path, FakeModel(tasks, capability, limited), reps=1,
+                    approaches=("closed loop",), resume=True)
+    assert (closed["status"], closed["attempts"], closed["provider_limits"]) == ("not run", 8, 8)
+    assert [Path(log).name.split("-attempt-")[-1] for log in closed["logs"][1:]] == [f"{n}.jsonl" for n in range(2, 9)]
+    results = study.evaluate([closed], one)["clean"]
+    assert [run["status"] for run in results["runs"]] == ["repeated"] * 7 + ["not run"]
+
+
+def test_resume_after_a_refused_key_carries_the_provider_limits(tasks, capability, tmp_path):
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+    answers = iter([planner_module.ProviderLimit("429"), planner_module.ProviderLimit("429"),
+                    planner_module.ModelAccessError("401 invalid key")])
+
+    def limited_then_refused(task, text, state, history):
+        raise next(answers)
+
+    day_one = run(one, capability, tmp_path, FakeModel(tasks, capability, limited_then_refused), reps=1,
+                  approaches=("closed loop",))
+    assert [(e["status"], e["attempts"], e["provider_limits"], e["logs"]) for e in day_one] == [("skipped", 0, 2, [])]
+    (closed,) = run(one, capability, tmp_path, FakeModel(tasks, capability), reps=1, approaches=("closed loop",),
+                    resume=True)
+    assert (closed["status"], closed["attempts"], closed["provider_limits"], len(closed["logs"])) == ("done", 1, 2, 1)
+    assert "-attempt-" not in closed["logs"][0]
+
+
+def test_resume_of_a_finished_study_runs_nothing(tasks, capability, tmp_path):
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+    first = run(one, capability, tmp_path, FakeModel(tasks, capability), reps=1)
+    model = FakeModel(tasks, capability)
+    assert run(one, capability, tmp_path, model, reps=1, resume=True) == first
+    assert model.seen == []
+
+
+def test_resume_refuses_a_folder_it_cannot_continue_safely(tasks, capability, tmp_path):
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+
+    def limited(task, text, state, history):
+        raise planner_module.ProviderLimit("429")
+
+    def resume():
+        run(one, capability, tmp_path, FakeModel(tasks, capability), reps=1, resume=True)
+
+    with pytest.raises(ValueError, match="no manifest.json"):
+        resume()
+    # resume never creates the folder it refuses.
+    assert not (tmp_path / "clean-default").exists()
+    run(one, capability, tmp_path, FakeModel(tasks, capability, limited), reps=1)
+    with pytest.raises(ValueError, match="with --resume"):
+        run(one, capability, tmp_path, FakeModel(tasks, capability), reps=1)
+    # A log the manifest does not list: the study was stopped in the middle of that run.
+    cut_off = tmp_path / "clean-default" / "EX-PLAN-01-closed-loop-default-clean-r1-attempt-5.jsonl"
+    cut_off.write_text("{}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cut off"):
+        resume()
+    cut_off.unlink()
+    record = tmp_path / "study.json"
+    kept = record.read_text(encoding="utf-8")
+    record.unlink()
+    with pytest.raises(ValueError, match="no study.json"):
+        resume()
+    record.write_text(kept, encoding="utf-8")
+    # A log the manifest lists but that is gone would break the tables at the end of the day.
+    listed = study.read_manifest(tmp_path)[1]["logs"][1]
+    Path(listed).unlink()
+    with pytest.raises(ValueError, match="gone"):
+        resume()
+
+
+def test_resume_refuses_another_model_prompt_task_set_or_number_of_runs(tasks, capability, tmp_path, monkeypatch):
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+    info = {"planner": "llm", "model": "A", "provider": "groq"}
+
+    def study_run(tasks=one, info=info, reps=1, resume=True, **options):
+        return study.run_study(tasks, capability, log_dir=tmp_path, make_planner=FakeModel(tasks, capability).make,
+                               info=info, reps=reps, out=lambda line: None, resume=resume, **options)
+
+    study_run(resume=False)
+    with pytest.raises(ValueError, match=r"differs .*\(planner\)"):
+        study_run(info={**info, "model": "B"})
+    with pytest.raises(ValueError, match=r"\(runs\)"):
+        study_run(reps=2)
+    with pytest.raises(ValueError, match=r"\(runs, tasks\)"):
+        study_run(tasks={**one, "ASK-01": tasks["ASK-01"]})
+    with pytest.raises(ValueError, match=r"\(tasks\)"):
+        study_run(tasks={"EX-PLAN-01": {**one["EX-PLAN-01"], "text": "Another order text."}})
+    monkeypatch.setattr(study, "prompt_label", lambda condition: "S9-P9")
+    with pytest.raises(ValueError, match=r"\(prompt_versions\)"):
+        study_run()
+    monkeypatch.undo()
+    with pytest.raises(ValueError, match=r"\(recipes\)"):
+        study_run(recipes={"KIT": {}})
+    with pytest.raises(ValueError, match=r"\(initial_states\)"):
+        study_run(initial_states={"EX-PLAN-01": {}})
+    with pytest.raises(ValueError, match="baseline only"):
+        study.run_study(one, capability, log_dir=tmp_path, out=lambda line: None, reps=1, resume=True)
+    assert len(study_run()) == 3
+
+
+def test_a_new_study_refuses_a_folder_that_already_holds_one(tasks, capability, tmp_path):
+    # Second review: a study whose model runs were all skipped left no log, so a second new study passed the clash
+    # check and listed the same run twice in manifest.json, and its logs were scored twice.
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+
+    def no_key(task, text, state, history):
+        raise planner_module.ModelAccessError("401 invalid key")
+
+    run(one, capability, tmp_path, FakeModel(tasks, capability, no_key), reps=1, approaches=("closed loop",))
+    with pytest.raises(ValueError, match=r"already holds a study \(study.json\)"):
+        run(one, capability, tmp_path, FakeModel(tasks, capability), reps=1, approaches=("closed loop",))
+    (closed,) = run(one, capability, tmp_path, FakeModel(tasks, capability), reps=1, approaches=("closed loop",),
+                    resume=True)
+    assert len(json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))) == 1
+    assert (closed["status"], len(closed["logs"])) == ("done", 1)
+
+
+def test_a_resumed_study_returns_only_its_own_runs(tasks, capability, tmp_path):
+    # A folder from before study.json can hold runs of another study in its manifest. They stay on disk but are
+    # never scored with the resumed study.
+    run({"ASK-01": tasks["ASK-01"]}, capability, tmp_path, None, reps=1)
+    (tmp_path / "study.json").unlink()
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+    first = run(one, capability, tmp_path, None, reps=1)
+    assert run(one, capability, tmp_path, None, reps=1, resume=True) == first
+    assert [e["order_id"] for e in json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))] == [
+        "ASK-01", "EX-PLAN-01"]
+
+
+def test_a_study_started_with_a_relative_folder_resumes_from_another_folder(tasks, capability, tmp_path,
+                                                                           monkeypatch):
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path)
+    first = study.run_study(one, capability, log_dir=Path("logs"), out=lambda line: None, reps=1)
+    assert all(Path(log).is_absolute() for entry in first for log in entry["logs"])
+    monkeypatch.chdir(tmp_path / "sub")
+    assert study.run_study(one, capability, log_dir=Path("../logs"), out=lambda line: None, reps=1,
+                           resume=True) == first
+
+
+def test_a_daily_limit_stops_the_language_model_runs_and_a_resume_finishes_them(tasks, capability, tmp_path,
+                                                                               monkeypatch):
+    calls = []
+
+    def daily_limit(prompt, settings=None):
+        calls.append(prompt)
+        raise planner_module.ProviderLimit("429", retry_after=3600)
+
+    monkeypatch.setattr(planner_module, "call_model", daily_limit)
+    lines = []
+    two = {key: tasks[key] for key in ("EX-PLAN-01", "ASK-01")}
+    manifest = study.run_study(two, capability, log_dir=tmp_path, out=lines.append, reps=1,
+                               make_planner=study.llm_planner_factory({"model": "m"}, delay=0, sleep=lambda s: None))
+    statuses = [(entry["order_id"], entry["approach"], entry["status"]) for entry in manifest]
+    assert statuses == [("EX-PLAN-01", "baseline", "done"), ("EX-PLAN-01", "open loop", "not run"),
+                        ("EX-PLAN-01", "closed loop", "skipped"), ("ASK-01", "baseline", "done"),
+                        ("ASK-01", "open loop", "skipped"), ("ASK-01", "closed loop", "skipped")]
+    assert "--resume" in manifest[2]["reason"] and "3600 seconds" in manifest[2]["reason"]
+    assert sum("Stopping the language model runs" in line for line in lines) == 1
+    # Review of #33: one model call, and the run that hit the limit ends at once, so the provider-limit count
+    # equals the real limit replies.
+    assert len(calls) == 1 and manifest[1]["attempts"] == manifest[1]["provider_limits"] == 1
+
+    model = FakeModel(tasks, capability)
+    resumed = study.run_study(two, capability, log_dir=tmp_path, out=lambda line: None, reps=1,
+                              make_planner=model.make, resume=True)
+    assert [entry["status"] for entry in resumed] == ["done"] * 6
+    assert [resumed[i] for i in (0, 3)] == [manifest[i] for i in (0, 3)]
+    assert {seen["approach"] for seen in model.seen} == {"open loop", "closed loop"}
+    assert (resumed[1]["attempts"], resumed[2]["attempts"]) == (2, 1)
+    assert resumed[1]["logs"][1].endswith("-attempt-2.jsonl")
+
+
+def test_after_a_daily_limit_the_planner_calls_the_model_no_more(monkeypatch):
+    calls = []
+
+    def model(prompt, settings=None):
+        calls.append(prompt)
+        raise planner_module.ProviderLimit("429", retry_after=3600)
+
+    monkeypatch.setattr(planner_module, "call_model", model)
+    sleeps = []
+    make = study.llm_planner_factory({"model": "m"}, delay=2, sleep=sleeps.append)
+    state = {"bins": {}, "slots": {}, "return": [], "gripper": None, "arm": "HOME"}
+    capability = {"positions": {"home": "HOME", "bins": [], "slots": [], "return": "RETURN"}, "parts": {},
+                  "limits": {"levels_per_slot": 2, "parts_in_gripper": 1, "return_capacity": 8, "max_steps": 40}}
+    assert make.long_wait() is None
+    for order_id in ("T", "U"):
+        with pytest.raises(planner_module.ProviderLimit) as raised:
+            make({"order_id": order_id}, "open loop", "default")("order", state, capability, [])
+        assert raised.value.retry_after == 3600
+    assert (len(calls), sleeps, make.long_wait()) == (1, [], 3600)
+
+
+def test_read_manifest_keeps_the_absolute_paths_of_an_older_manifest(tmp_path):
+    old = str(tmp_path / "elsewhere" / "clean-default" / "b.jsonl")
+    (tmp_path / "manifest.json").write_text(json.dumps([
+        {"order_id": "T", "logs": ["clean-default/a.jsonl", old]},
+        {"order_id": "U", "status": "skipped"},
+    ]), encoding="utf-8")
+    assert study.read_manifest(tmp_path) == [
+        {"order_id": "T", "logs": [str(tmp_path.resolve() / "clean-default" / "a.jsonl"), old]},
+        {"order_id": "U", "status": "skipped"},
+    ]
+
+
+def test_a_moved_study_folder_can_still_be_resumed(tasks, capability, tmp_path):
+    # Review of #33: absolute log paths in manifest.json made a moved folder look as if its logs were gone.
+    one = {"EX-PLAN-01": tasks["EX-PLAN-01"]}
+
+    def limited(task, text, state, history):
+        raise planner_module.ProviderLimit("429")
+
+    run(one, capability, tmp_path / "here", FakeModel(tasks, capability, limited), reps=1)
+    written = json.loads((tmp_path / "here" / "manifest.json").read_text(encoding="utf-8"))
+    assert all(not Path(log).is_absolute() and log.startswith("clean-default/")
+               for entry in written for log in entry["logs"])
+    (tmp_path / "here").rename(tmp_path / "there")
+    manifest = run(one, capability, tmp_path / "there", FakeModel(tasks, capability), reps=1, resume=True)
+    assert [entry["status"] for entry in manifest] == ["done"] * 3
+    assert all(Path(log).parent.parent == tmp_path / "there" and Path(log).exists()
+               for entry in manifest for log in entry["logs"])
+    assert len(study.evaluate(manifest, one)["clean"]["runs"]) == 1 + 5 + 5
+
+
+def test_the_command_line_resumes_a_study_in_its_folder(tmp_path, monkeypatch):
+    lines = []
+    first = study.main([*BRICKS, "--no-llm", "--reps", "1", "--log-dir", str(tmp_path)], out=lambda line: None)
+    again = study.main([*BRICKS, "--no-llm", "--reps", "1", "--log-dir", str(tmp_path), "--resume"], out=lines.append)
+    assert again == first
+    assert lines[0].endswith("0 runs left, no model calls (baseline only).")
+    with pytest.raises(SystemExit, match="--resume needs --log-dir"):
+        study.main([*BRICKS, "--no-llm", "--resume"], out=lambda line: None)
+    with pytest.raises(SystemExit, match="no manifest.json"):
+        study.main([*BRICKS, "--no-llm", "--resume", "--log-dir", str(tmp_path / "empty")], out=lambda line: None)
+    assert not (tmp_path / "empty").exists()
+
+
+def test_the_command_line_counts_the_model_runs_left_and_refuses_another_model(tmp_path, monkeypatch):
+    def daily_limit(prompt, settings=None):
+        raise planner_module.ProviderLimit("429", retry_after=3600)
+
+    monkeypatch.setattr(planner_module, "check_access", lambda settings: None)
+    monkeypatch.setattr(planner_module, "call_model", daily_limit)
+    command = [*BRICKS, "--only", "EX-PLAN-01", "--approaches", "baseline", "closed", "--reps", "1",
+               "--log-dir", str(tmp_path)]
+    study.main([*command, "--yes"], out=lambda line: None, sleep=lambda seconds: None)
+    lines = []
+    assert study.main([*command, "--resume"], out=lines.append) == []
+    assert lines[0].startswith("1 tasks, 1 runs left, at most ")
+    with pytest.raises(SystemExit, match="differs"):
+        study.main([*command, "--resume", "--model", "another-model"], out=lambda line: None)
 
 
 def test_the_manifest_is_written_after_every_run(tasks, capability, tmp_path):

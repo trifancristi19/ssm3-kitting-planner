@@ -63,6 +63,17 @@ def test_a_run_that_still_hits_the_limit_is_marked_not_run():
     assert calls["n"] == 4
 
 
+def test_a_run_ends_at_once_when_stop_says_a_repeat_cannot_succeed():
+    # Review of #33: after a daily limit the run is not run at once, so no attempt is logged that never reached
+    # the provider. stop is only asked after a limit.
+    run, calls = flaky(10)
+    assert run_with_provider_repeats(run, stop=lambda: True) == {"status": "not run", "result": None, "attempts": 1}
+    assert calls["n"] == 1
+    run, calls = flaky(2)
+    assert run_with_provider_repeats(run, stop=lambda: False)["status"] == "done"
+    assert calls["n"] == 3
+
+
 def test_other_errors_are_not_repeated():
     def broken():
         raise ValueError("planner bug")
