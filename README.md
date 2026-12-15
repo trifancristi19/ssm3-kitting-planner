@@ -14,6 +14,8 @@ Study 1, the model tests (353 runs), is finished. Its task set and checker are i
 config/capability_example.json   example capability file from Design Document Chapter 6
 config/capability_kitting.json   parts and bins of DD24: 2x2 and 2x4 bricks in three colours
 config/capability_letters.json   the RoboDK letter cell: TRAY_1 to TRAY_7, KIT_1 to KIT_7 and the SORTING tiles
+config/capability_cubes.json     the cube cell (proposal): TRAY_1 to TRAY_12, SHOW_1 to SHOW_6, CAMERA and CUBE_01 to CUBE_12
+config/cubes_letters.json        the four letters of every cube, in face order (proposal)
 config/example_tasks.json        example DD23 tasks with operator answers and start states
 config/recipe_table.json         recipe table of the baseline: the layouts of KIT_A, KIT_B and KIT_C (DD24)
 config/word_table.json           word table of the baseline in the letter cell: each word with its tiles from KIT_1 on (proposal)
@@ -29,7 +31,7 @@ src/ssm3/                        the system, one module per component (Design Do
   orders.py                      DD23 order and task file loader
   orchestrator.py                orchestrator loop (Chapter 9)
   console.py                     operator console (Chapter 9)
-  functions.py                   function library: move_to, pick, place, locate, ask_operator (Chapter 5), fine and coarse (DD22)
+  functions.py                   function library: move_to, pick, place, locate, ask_operator (Chapter 5), fine and coarse (DD22), and cubes for the cube cell (proposal)
   cell.py                        simulated kitting cell (Chapters 4 and 12)
   capability.py                  capability file loader and part kinds (Chapter 6)
   logger.py                      run logger (Chapter 10)
@@ -42,10 +44,16 @@ src/ssm3/                        the system, one module per component (Design Do
   chat.py, chat_server.py        chat mode: typed orders on a local web page (chat_page.html)
   robodk_program.py              RoboDK letter cell: an order planned on the station, a checked plan written as a program
   robodk_cell.py                 RoboDK letter cell: the robot side, which checks every call before the robot moves
+  cubes.py                       cube cell (proposal): scan, letter matching, the cubes library, its checker, prompt and baseline
+  robodk_cubes.py                cube cell in RoboDK (proposal): the station and the robot side with the camera scan
 robodk/                          RoboDK station of the letter cell (Letter_Sort_M0609.rdk), programs/ for written programs
 scripts/                         demo.py, view.py, chat.py, evaluate.py, run_study.py and robodk_run.py, which run from a fresh clone
+  cube_run.py                    cube cell without RoboDK: scan, then one word with the baseline or a model (proposal)
+  cube_models.py                 converts the 3D models of the cubes, tray and show rack to STL for RoboDK (proposal)
+  cube_robodk_run.py             cube cell in RoboDK: scan, check the whole plan, then make a word (proposal)
 study1/tasks.py                  Study 1 task set and checker, unchanged apart from the Excel logging
 tests/                           pytest tests
+tests/prompts_coarse/            stored prompts of the coarse library, so the cube library cannot change them
 ```
 
 ## Design Document
@@ -176,6 +184,19 @@ cd src; python -m ssm3.robodk_cell --shuffle
 An order goes to the planner (the real model on Groq, or `--local` for Ollama) through the same loop as every other run, with the checker and the simulated cell started in the state the station holds, and a question is asked in the terminal. Only an order that ends done becomes a program, and the checker checks its steps once more. Without `--order` you type orders one after another (an empty line stops), and each starts from the station as the last program left it. The open loop is the default, because it calls the model once per order when nothing goes wrong (`--variant closed` for the closed loop), and every order uses the Groq free-tier limit. `--confirm` asks before the robot moves, `--shuffle` first puts the tiles back in the tray in a random order, and the run log goes to `demo_logs/`. A plan file, which needs no model, is a list of steps or a planner answer with `plan` (Chapter 6). `--log` repeats the steps that ran in a run of the simulated cell (a run with an injected drop or move failure is refused, because the failure moved a tile outside the plan) and `--dry-run` only writes and shows the program. The plan is checked against `config/capability_letters.json` (DD27, Chapter 6), or the file given with `--capability`. For a station built for another word (`cd src; python -m ssm3.robodk_cell --build --source path\to\station.rdk --word KITS`), `--from-station` reads the capability from the station instead. Not working yet: writing a Doosan robot program through RoboDK's post processor. The tests and CI never import `robodk`.
 
 RoboDK checks every move for a collision of the arm, the gripper or the held tile with the table, a pad or a tile. The robot code switches collision checking on when it connects, and leaves out the contacts that belong to the work (the gripper on the wrist it is mounted on, two neighbouring links of the arm, a tile on its pad, and the gripper with the pad and tile of the position it goes down to). The rest of the arm and the gripper are also checked against each other, so an arm that folds onto itself stops too. A collision stops the robot where it hit, the program says which parts touched, and the first move of the next run takes the robot home without checks (connecting alone, as for `--dry-run` or before `--confirm`, never moves it). Going home without checks is for the simulation only: before any run on the real M0609 (DD39) this has to be decided again. Connecting, also for `--dry-run`, switches collision checking on (or off with `--no-collisions`) in the open RoboDK station and sets which pairs it checks, so saving the station afterwards stores those settings in the .rdk file. `--no-collisions` switches the check off for a run and its program, for example for a station whose table or pads have other names. The rules are `collision_pairs` and `robot_pairs` in `src/ssm3/robodk_program.py`, agreed as DD51.
+
+### Cube cell (proposal)
+
+The cube cell is a second cell next to the letter cell, proposed on 15 December 2026 and not yet agreed by the team. Twelve letter cubes, each with four letters on its side faces, stand in a storage tray (TRAY_1 to TRAY_12). Before an order a camera scans the tray in fixed code without a language model, and the robot then puts cubes in a show rack (SHOW_1 to SHOW_6) with the asked letter facing the operator, so the rack reads a word such as STRING. A cube shows one letter at a time, so every letter of a word needs its own cube. The cell has its own function library `cubes` (pick and place), its own checker and prompt (CUBE-P1) and a baseline, all in `src/ssm3/cubes.py`, and runs in the same loop as the other cells. The fine and coarse libraries of the letter cell do not change, and `robodk_run.py` refuses a run log or plan of the cube library. The camera is simulated for now. To scan and make a word with the baseline, which makes no model call:
+
+```
+.venv\Scripts\python scripts\cube_run.py --word STRING
+.venv\Scripts\python scripts\cube_run.py --word ORDERS --shuffle --seed 3
+```
+
+`--planner groq` or `--planner ollama` sends the order to a language model instead. Groq tokens are shared with the Study 2 pilot while it runs, so the script warns before it uses them. In RoboDK, convert the models once with `scripts/cube_models.py --source <folder>`, build the station with `cd src; python -m ssm3.robodk_cubes --build` and run `python scripts\cube_robodk_run.py --reset` (scan, then STRING) or `python scripts\cube_robodk_run.py --plan plan.json`. The script checks the whole plan with the cube checker before the robot makes any move of it, and without the scan (`--no-scan`) no letter is known, so a place with a letter is refused.
+
+The 3D models of the cubes, tray and show rack are the 3D models of the other project group, used with their permission. They are not in this repository.
 
 ## API keys
 

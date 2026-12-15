@@ -25,6 +25,11 @@ position. A pick that fails after its preconditions held, such as an injected pi
 failure, also leaves the arm at the source, because the arm went there before the
 gripper closed empty (proposal, OD19). That is the same end state as in the fine library, where such a
 pick needs the arm at the source. A blocked call still changes nothing.
+
+A third library, "cubes", belongs to the cube cell (proposal of 15 December 2026). Its
+two functions, pick(cube, source) and place(cube, slot, letter), live in cubes.py, and
+step_problem and run_step only send that library there. The fine and coarse libraries
+do not change.
 """
 
 from dataclasses import dataclass
@@ -32,9 +37,11 @@ from dataclasses import dataclass
 # The statuses come from the feedback design of 30 September 2026 (Chapter 5).
 STATUSES = ("success", "failed", "blocked", "not found")
 
-# The function libraries and the functions a plan may use in each (DD11, DD12, DD22).
-LIBRARIES = ("fine", "coarse")
-PLAN_FUNCTIONS_OF = {"fine": ("move_to", "pick", "place", "locate"), "coarse": ("pick", "place", "locate")}
+# The function libraries and the functions a plan may use in each (DD11, DD12, DD22). "cubes" is the library of the
+# cube cell (cubes.py, proposal).
+LIBRARIES = ("fine", "coarse", "cubes")
+PLAN_FUNCTIONS_OF = {"fine": ("move_to", "pick", "place", "locate"), "coarse": ("pick", "place", "locate"),
+                     "cubes": ("pick", "place")}
 
 # Not a position in the capability file: raise at the design review.
 GRIPPER = "GRIPPER"
@@ -227,6 +234,10 @@ def step_problem(cell, name, args, library="fine"):
 
     name is a function of the library and args are its arguments: the checker tests both first.
     """
+    if library == "cubes":
+        from ssm3 import cubes  # imported here, because cubes.py imports this module
+
+        return cubes.step_problem(cell, name, args)
     if name == "move_to":
         return move_to_problem(cell, **args)
     if name == "pick":
@@ -238,6 +249,10 @@ def step_problem(cell, name, args, library="fine"):
 
 def run_step(cell, name, args, library="fine"):
     """Run one plan step on the cell with the functions of this library and return its step result."""
+    if library == "cubes":
+        from ssm3 import cubes  # imported here, because cubes.py imports this module
+
+        return cubes.run_step(cell, name, args)
     if name == "move_to":
         return move_to(cell, **args)
     if name == "pick":

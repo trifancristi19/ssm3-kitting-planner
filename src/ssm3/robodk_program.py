@@ -52,6 +52,10 @@ NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 ROBOT_CALLS = ("pick", "place")
 COMMENT_STEPS = ("move_to", "locate")
 
+# The function libraries whose plans the letter cell can run. The cube library of the cube cell (cubes.py) is also in
+# functions.LIBRARIES, but its plans run with scripts/cube_robodk_run.py, so it is refused here (proposal).
+LETTER_CELL_LIBRARIES = ("fine", "coarse")
+
 # The step limit of a capability read with --from-station, the same as config/capability_letters.json (DD46).
 STATION_MAX_STEPS = 60
 
@@ -136,13 +140,15 @@ def plan_from_log(path):
 def library_from_log(path):
     """The function library of a run log: the library its run_start names, else "fine" (proposal, OD19).
 
-    Only a run with another library than the default names it, so an older log is a fine-library log.
+    Only a run with another library than the default names it, so an older log is a fine-library log. A log of
+    another library, such as a run of the cube cell, raises PlanRefused (LETTER_CELL_LIBRARIES).
     """
     name = Path(path).name
     starts = [record for record in read_log(path) if isinstance(record, dict) and record.get("event") == "run_start"]
     library = starts[0].get("library", "fine") if starts else "fine"
-    if library not in functions.LIBRARIES:
-        raise PlanRefused(f"{name} names the library {library!r}, which is not one of {functions.LIBRARIES}")
+    if library not in LETTER_CELL_LIBRARIES:
+        raise PlanRefused(f"{name} names the library {library!r}, which is not one of {LETTER_CELL_LIBRARIES} "
+                          "that the letter cell runs")
     return library
 
 
@@ -451,8 +457,11 @@ def write_program(plan, state, capability, order, *, protected=(), target=None, 
     has a step the letter cell cannot do or the plan ends with a tile in the gripper (a
     robot program never ends holding a tile, also without a target, proposal). Nothing
     is written then. A program never overwrites an earlier one. collisions: see program_text.
-    library is the function library the plan was made for, "fine" or "coarse" (proposal, OD19).
+    library is the function library the plan was made for, "fine" or "coarse" (proposal, OD19). Any other
+    library, such as "cubes", raises PlanRefused before the plan is checked (LETTER_CELL_LIBRARIES).
     """
+    if library not in LETTER_CELL_LIBRARIES:
+        raise PlanRefused(f"the letter cell runs plans of the libraries {LETTER_CELL_LIBRARIES}, not {library!r}")
     verdict = check(plan, state, capability, protected, target=target, library=library)
     if verdict["verdict"] != "run":
         step = f" at step {verdict['step']}" if verdict.get("step") else ""

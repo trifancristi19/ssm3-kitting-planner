@@ -22,7 +22,9 @@ the pilot (DD12, DD22): pick and place move the arm themselves, so the prompt li
 move_to and its example step is a pick (proposal, OD19). Everything else in the prompt
 stays the same.
 A run with it logs its own prompt version (study.prompt_label), while PROMPT_VERSION
-stays the version of the default prompt.
+stays the version of the default prompt. The library "cubes" of the cube cell gets its
+own prompt from cubes.build_prompt, with its own version (cubes.CUBE_PROMPT_VERSION,
+proposal), and build_prompt only sends it there.
 
 call_model sends the prompt to Groq's OpenAI-compatible chat completions endpoint
 with Python's standard library, the same way the model tests did. The key comes
@@ -47,6 +49,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from ssm3 import cubes
 from ssm3.functions import LIBRARIES, PLAN_FUNCTIONS_OF
 
 # Recorded in every run log (Table 11). Raise it whenever the prompt text changes.
@@ -311,12 +314,14 @@ def build_prompt(order, state, capability, history=None, function_detail="full",
     return position when it takes no parts (proposal). The brick cell keeps its text.
     library "coarse" lists pick, place and locate, which move the arm themselves, and no
     move_to (DD12, DD22, text proposal, OD19). The default library "fine" keeps the prompt of
-    PROMPT_VERSION.
+    PROMPT_VERSION. library "cubes" gets the prompt of the cube cell (cubes.build_prompt).
     """
     if function_detail not in FUNCTION_DETAIL:
         raise ValueError(f"function_detail is {function_detail!r}, expected one of {FUNCTION_DETAIL}")
     if library not in LIBRARIES:
         raise ValueError(f"library is {library!r}, expected one of {LIBRARIES}")
+    if library == "cubes":
+        return cubes.build_prompt(order, state, capability, history, function_detail)
     parts = [
         "You plan the actions of a robot arm in a kitting cell. A checker tests every plan before anything moves.",
         _rules_text(capability),

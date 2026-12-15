@@ -1,0 +1,19 @@
+{
+  "source": "The letter cubes are the 3D models of the other project group, used with their permission. The letters were read from their 3MF files and checked on all twelve models on 15 December 2026.",
+  "face_order": ["-y", "-x", "+y", "+x"],
+  "faces_note": "Each cube lists its four side letters in face_order, going round the cube. Face -y faces the operator when the cube stands as modelled. The top and bottom are blank.",
+  "cubes": {
+    "CUBE_01": ["A", "B", "C", "D"],
+    "CUBE_02": ["E", "F", "G", "H"],
+    "CUBE_03": ["I", "J", "K", "L"],
+    "CUBE_04": ["M", "N", "O", "P"],
+    "CUBE_05": ["Q", "R", "S", "T"],
+    "CUBE_06": ["U", "V", "W", "X"],
+    "CUBE_07": ["Y", "Z", "A", "E"],
+    "CUBE_08": ["I", "N", "S", "T"],
+    "CUBE_09": ["O", "R", "D", "L"],
+    "CUBE_10": ["E", "A", "N", "R"],
+    "CUBE_11": ["S", "T", "I", "O"],
+    "CUBE_12": ["D", "E", "R", "N"]
+  }
+}

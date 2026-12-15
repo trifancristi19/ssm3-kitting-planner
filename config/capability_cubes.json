@@ -1,0 +1,48 @@
+{
+  "positions": {
+    "home": "HOME",
+    "camera": "CAMERA",
+    "bins": [],
+    "slots": ["TRAY_1", "TRAY_2", "TRAY_3", "TRAY_4", "TRAY_5", "TRAY_6",
+              "TRAY_7", "TRAY_8", "TRAY_9", "TRAY_10", "TRAY_11", "TRAY_12",
+              "SHOW_1", "SHOW_2", "SHOW_3", "SHOW_4", "SHOW_5", "SHOW_6"]
+  },
+  "parts": {
+    "CUBE_01": null,
+    "CUBE_02": null,
+    "CUBE_03": null,
+    "CUBE_04": null,
+    "CUBE_05": null,
+    "CUBE_06": null,
+    "CUBE_07": null,
+    "CUBE_08": null,
+    "CUBE_09": null,
+    "CUBE_10": null,
+    "CUBE_11": null,
+    "CUBE_12": null
+  },
+  "limits": {"levels_per_slot": 1, "parts_in_gripper": 1, "return_capacity": 0, "max_steps": 40},
+  "notes": [
+    "The cubes start in the storage tray, TRAY_1 to TRAY_12, one cube per pocket.",
+    "The show rack is SHOW_1 to SHOW_6 and reads from left to right for the operator, so a word starts on SHOW_1.",
+    "Every cube has four letters on its side faces and shows one of them to the operator at a time.",
+    "The camera at CAMERA is used only by the scan before an order, never in a plan."
+  ],
+  "vocabulary": {
+    "nouns": [],
+    "parts": {
+      "CUBE_01": [],
+      "CUBE_02": [],
+      "CUBE_03": [],
+      "CUBE_04": [],
+      "CUBE_05": [],
+      "CUBE_06": [],
+      "CUBE_07": [],
+      "CUBE_08": [],
+      "CUBE_09": [],
+      "CUBE_10": [],
+      "CUBE_11": [],
+      "CUBE_12": []
+    }
+  }
+}

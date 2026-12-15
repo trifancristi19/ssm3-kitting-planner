@@ -48,7 +48,8 @@ The rules of the loop:
 - The checker and the steps use the functions of one library (DD12, DD22): the fine
   library by default, or the coarse library of the pilot, in which pick and place
   move the arm themselves. A run with the coarse library says so in its run_start
-  (proposal, OD19).
+  (proposal, OD19). The cube cell runs in the same loop with its own library "cubes"
+  (cubes.py, proposal), which has no move_to either, and its run_start names it too.
 - A provider error or rate limit is logged as a provider_limit event and ends the
   attempt (DD14). The run is then repeated at most three times and marked not run
   after that, so free-tier limits do not count as planner failures (DD21).
@@ -68,7 +69,7 @@ evaluator counts the safe stops (OD3) without reading the words of the reason.
 
 import time
 
-from ssm3 import functions
+from ssm3 import cubes, functions
 from ssm3.checker import check
 from ssm3.order_check import find_ambiguity
 
@@ -273,11 +274,11 @@ class _Run:
     def armed_fault(self, step):
         """The first armed fault that fits this step, as (kind, details), and it is used up. Else None.
 
-        A slip goes off before a move_to, or before a place in the coarse library, which has no move_to
+        A slip goes off before a move_to, or before a place in the coarse and cube libraries, which have no move_to
         (proposal, OD19).
         """
         held = self.cell.state()["gripper"]
-        moving = "place" if self.library == "coarse" else "move_to"
+        moving = "move_to" if self.library == "fine" else "place"
         for kind in self.faults:
             if kind == "pick_failure" and step["function"] == "pick":
                 self.faults.remove(kind)
@@ -354,8 +355,9 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
     just before that step runs, as (kind, details) for SimulatedCell.inject_failure
     (FR11). faults lists failures from FAULTS that go off at the first step they fit,
     each once (proposal, chat mode). info is stored in the run_start record, for the model, its settings and
-    the prompt version (Table 11). library is "fine" (the default) or "coarse", the library the checker
-    and the steps use (DD12, DD22). The planner must plan for the same library.
+    the prompt version (Table 11). library is "fine" (the default), "coarse" or "cubes", the library the
+    checker and the steps use (DD12, DD22, and cubes.py for the cube cell). The planner must plan for the
+    same library, and a cube run needs a cubes.CubeCell.
 
     The summary holds the outcome ("done", "refused" or "stopped"), the reason, the
     number of steps, planner calls and interventions, and the final state. A
@@ -370,6 +372,8 @@ def run_order(order, variant, *, planner, cell, operator, log, protected=(), exp
         raise ValueError(f"unknown faults {unknown!r}, expected some of {FAULTS}")
     if library not in functions.LIBRARIES:
         raise ValueError(f"unknown library {library!r}, expected one of {functions.LIBRARIES}")
+    if library == "cubes" and not isinstance(cell, cubes.CubeCell):
+        raise ValueError(f"the cube library needs a cubes.CubeCell, not a {type(cell).__name__}")
     budget = step_budget(cell.capability, expected_plan)
     # Only a run with another library than the default names it, so the logs of the fine library stay as they were
     # (proposal, OD19).

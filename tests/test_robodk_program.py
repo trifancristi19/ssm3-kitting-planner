@@ -669,6 +669,27 @@ def test_library_from_log_reads_run_start_and_defaults_to_fine(tmp_path):
         robodk_program.library_from_log(coarse_ring_log(tmp_path / "bad", library="medium"))
 
 
+def test_a_cube_run_log_or_plan_is_refused_by_the_letter_cell(tmp_path, monkeypatch):
+    # Review of 15 December 2026: "cubes" is in functions.LIBRARIES, so a cube log passed library_from_log and then
+    # crashed. The letter cell only runs the fine and coarse libraries.
+    assert robodk_program.LETTER_CELL_LIBRARIES == ("fine", "coarse")
+    cube_log = coarse_ring_log(tmp_path, library="cubes")
+    with pytest.raises(PlanRefused, match="names the library 'cubes', which is not one of \\('fine', 'coarse'\\)"):
+        robodk_program.library_from_log(cube_log)
+    capability = capability_from_station(SORTING_STATION, None)
+    state = state_from_station(SORTING_STATION, None, capability)
+    with pytest.raises(PlanRefused, match="the letter cell runs plans of the libraries"):
+        write_program([], state, capability, "RING", folder=tmp_path / "programs", library="cubes")
+    assert not (tmp_path / "programs").exists()
+    # The run script refuses the log before it connects to RoboDK.
+    fake = types.ModuleType("ssm3.robodk_cell")
+    fake.CellError = FakeCellError
+    fake.connect = lambda **options: pytest.fail("RoboDK was opened for a cube log")
+    monkeypatch.setitem(sys.modules, "ssm3.robodk_cell", fake)
+    with pytest.raises(SystemExit, match="Not run: .*names the library 'cubes'"):
+        load_run_script().main(["--log", str(cube_log), "--dry-run"])
+
+
 def test_write_program_checks_a_coarse_plan_with_the_coarse_library(tmp_path):
     capability = capability_from_station(SORTING_STATION, None)
     state = state_from_station(SORTING_STATION, None, capability)

@@ -47,9 +47,12 @@ The checker replays a plan with the functions of one library (DD12, DD22), fine 
 default. In the coarse library pick and place move the arm themselves, so a plan may
 only use pick, place and locate. A move_to step gets UNKNOWN_FUNCTION, and its reason
 says why, so the closed loop can plan again without it. Every other check is the same.
+
+A plan of the cube library ("cubes", the cube cell, proposal) is checked by cubes.check,
+which has its own arguments, target and end check. check only sends it there.
 """
 
-from ssm3 import functions
+from ssm3 import cubes, functions
 from ssm3.capability import part_kinds, same_parts
 from ssm3.cell import SimulatedCell
 
@@ -149,12 +152,15 @@ def check(plan, state, capability, protected=(), target=None, fixed_target=None,
     lists the slots the order keeps unchanged. target is the full tray the order asks
     for (DD25), and fixed_target the target this run already holds (TARGET_CHANGED).
     Without a target only the steps are checked, as for a test of the steps alone.
-    library is "fine" or "coarse" (functions.LIBRARIES).
+    library is "fine", "coarse" or "cubes" (functions.LIBRARIES). A plan of the cube
+    library goes to cubes.check.
     Returns the check result of Table 7 as a dict with verdict, step (counted from 1),
     code and reason. The state that is passed in never changes.
     """
     if library not in functions.LIBRARIES:
         raise ValueError(f"unknown library {library!r}, expected one of {functions.LIBRARIES}")
+    if library == "cubes":
+        return cubes.check(plan, state, capability, protected, target, fixed_target)
     if not isinstance(plan, list):
         return _verdict("reject", None, "FORMAT", "The plan is not a list of steps")
     kinds = part_kinds(capability)
