@@ -16,6 +16,7 @@ config/capability_kitting.json   parts and bins of DD24: 2x2 and 2x4 bricks in t
 config/capability_letters.json   the RoboDK letter cell: TRAY_1 to TRAY_7, KIT_1 to KIT_7 and the SORTING tiles
 config/capability_cubes.json     the cube cell (proposal): TRAY_1 to TRAY_12, SHOW_1 to SHOW_6, CAMERA and CUBE_01 to CUBE_12
 config/cubes_letters.json        the four letters of every cube, in face order (proposal)
+config/cube_layout.json          every position of the cube cell in RoboDK, Daryl's estimates until measured (proposal)
 config/example_tasks.json        example DD23 tasks with operator answers and start states
 config/recipe_table.json         recipe table of the baseline: the layouts of KIT_A, KIT_B and KIT_C (DD24)
 config/word_table.json           word table of the baseline in the letter cell: each word with its tiles from KIT_1 on (proposal)
@@ -46,11 +47,15 @@ src/ssm3/                        the system, one module per component (Design Do
   robodk_cell.py                 RoboDK letter cell: the robot side, which checks every call before the robot moves
   cubes.py                       cube cell (proposal): scan, letter matching, the cubes library, its checker, prompt and baseline
   robodk_cubes.py                cube cell in RoboDK (proposal): the station and the robot side with the camera scan
-robodk/                          RoboDK station of the letter cell (Letter_Sort_M0609.rdk), programs/ for written programs
+  cube_layout.py                 cube cell in RoboDK: reads config/cube_layout.json and names the pockets, without robodk
+robodk/                          RoboDK station of the letter cell (Letter_Sort_M0609.rdk), programs/ for written programs,
+                                 the cube station (Cube_Word_M0609.rdk) and the cube models in models/cubes/ (proposal).
+                                 Cube_Cell_Daryl_source.rdk, Daryl's station that a rebuild reads, is kept out of git
 scripts/                         demo.py, view.py, chat.py, evaluate.py, run_study.py and robodk_run.py, which run from a fresh clone
   cube_run.py                    cube cell without RoboDK: scan, then one word with the baseline or a model (proposal)
   cube_models.py                 converts the 3D models of the cubes, tray and show rack to STL for RoboDK (proposal)
   cube_robodk_run.py             cube cell in RoboDK: scan, check the whole plan, then make a word (proposal)
+  cube_reach.py                  cube cell in RoboDK: reach and joint 5 of every pose, to rerun after measuring (proposal)
 study1/tasks.py                  Study 1 task set and checker, unchanged apart from the Excel logging
 tests/                           pytest tests
 tests/prompts_coarse/            stored prompts of the coarse library, so the cube library cannot change them
@@ -194,9 +199,11 @@ The cube cell is a second cell next to the letter cell, proposed on 15 December 
 .venv\Scripts\python scripts\cube_run.py --word ORDERS --shuffle --seed 3
 ```
 
-`--planner groq` or `--planner ollama` sends the order to a language model instead. Groq tokens are shared with the Study 2 pilot while it runs, so the script warns before it uses them. In RoboDK, convert the models once with `scripts/cube_models.py --source <folder>`, build the station with `cd src; python -m ssm3.robodk_cubes --build` and run `python scripts\cube_robodk_run.py --reset` (scan, then STRING) or `python scripts\cube_robodk_run.py --plan plan.json`. The script checks the whole plan with the cube checker before the robot makes any move of it, and without the scan (`--no-scan`) no letter is known, so a place with a letter is refused.
+`--planner groq` or `--planner ollama` sends the order to a language model instead. Groq tokens are shared with the Study 2 pilot while it runs, so the script warns before it uses them. In RoboDK the cube cell is the real one as Daryl modelled it: his robot, cabinet, tray, show rack and camera tower at his positions. Those positions are a proposal until Cristian measures the cell, and every number that will be measured is in `config/cube_layout.json`. The station `robodk/Cube_Word_M0609.rdk` is in the repository and opens directly, so `python scripts\cube_robodk_run.py --reset` (scan, then STRING) or `python scripts\cube_robodk_run.py --plan plan.json` needs no build. A rebuild reads Daryl's station, which is not in git: get his `Letter_Sort_M0609.rdk` of the cube cell from the SSM3 team and copy it to `robodk/Cube_Cell_Daryl_source.rdk` (the code only reads it, and `.gitignore` keeps it out). The build copies his tray, rack, camera tower and cabinet as plain shapes, so the station holds their meshes but no file paths of the computer they were made on. After a change of the layout file, rebuild it with `cd src; python -m ssm3.robodk_cubes --build --force` (`--force` replaces the station) and check the reach with `python scripts\cube_reach.py`. A rebuild replaces the tracked station file of about 2.8 MB, so commit it only on purpose. The script checks the whole plan with the cube checker before the robot makes any move of it, and without the scan (`--no-scan`) no letter is known, so a place with a letter is refused.
 
-The 3D models of the cubes, tray and show rack are the 3D models of the other project group, used with their permission. They are not in this repository.
+With Daryl's positions the far corner of the tray (TRAY_12) cannot be used, so the layout file holds 11 cubes, the station has no TRAY_12 target, and the RoboDK script checks every plan against the capability file narrowed to TRAY_1 to TRAY_11 and the 11 cubes. The simulation of `scripts/cube_run.py` still uses all 12 cubes and pockets. A cube gripped straight from above in the tray goes into the show rack with the gripper leaning 45 degrees towards the robot, and in the four middle pockets (SHOW_2 to SHOW_5) joint 5 then comes within 4.7 to 16.4 degrees of the wrist singularity on the way down (the limit in the layout file is 20). For those pockets the robot first sets the cube down on the regrip pad and grips it again with the gripper leaning 45 degrees, so the gripper is straight down over the rack (joint 5 at 63.5 degrees or more). `src/ssm3/robodk_cubes.py` explains the grips, the safe heights and the joint 5 limit.
+
+The cubes are the 3D models of the other project group, used with their permission. Their STL versions are in `robodk/models/cubes/`, and the station `robodk/Cube_Word_M0609.rdk` holds these cube models plus Daryl's own conversions of the tray, the show rack, the camera block and the cabinet, so the station opens without building it first. The models remain the work of that group and are not covered by the MIT licence of this repository (see `robodk/models/cubes/MODELS.md`).
 
 ## API keys
 

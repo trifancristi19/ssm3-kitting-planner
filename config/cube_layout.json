@@ -1,0 +1,15 @@
+{
+  "note": "Every position of the cube cell in mm and degrees, in the robot base frame (x, y, z and the turn about z). The values are Daryl's estimates from his RoboDK station of the real cell (robodk/Cube_Cell_Daryl_source.rdk, read on 16 December 2026) until Cristian measures the cell. The lens side, the lens height, the hold distance, the regrip pad, the heights and the wrist limit are our own choices (proposal). In Daryl's station the tray, the rack and the camera tower stand at z 0, but the top of his cabinet is at z 5, so they sink 5 mm into it: measure the table top and the holders from the same surface. With Daryl's values the far corner pocket TRAY_12 (x -540, y 520) cannot be used, so cubes is 11 and TRAY_12 stays empty: from a straight grip there the arm lifts the tool only to z 93 (the cube 10 mm, the pocket is 15 mm deep), and in the one tilted grip it reaches, the gripper hits the cube on TRAY_11 and the arm (link 4) the cube on TRAY_7 (RoboDK, 16 December 2026). To try TRAY_12 again, set cubes to 12, rebuild with --build --force, then run scripts/cube_reach.py and a run with collisions on. Set it back to 11 if either fails. After measuring, change this file, rebuild with python -m ssm3.robodk_cubes --build --force and run python scripts/cube_reach.py.",
+  "source_station": "robodk/Cube_Cell_Daryl_source.rdk",
+  "table": {"object": "stainless_2door_cabinet_1400x800x905mm", "x": 0, "y": 280, "turn_deg": 180, "top_z": 5,
+            "length": 1400, "width": 800},
+  "operator": {"direction_deg": 90},
+  "tray": {"object": "Tray", "x": -500, "y": 350, "z": 0, "turn_deg": 90, "pocket_floor": 5},
+  "rack": {"object": "Kit", "x": 0, "y": 500, "z": 0, "turn_deg": 0, "apex_z": 7.5},
+  "camera": {"object": "Camera_Placement", "x": -500, "y": 0, "z": 0, "turn_deg": 90,
+             "lens_side": "+x", "lens_face_offset": 45, "lens_height": 200, "hold_distance": 100},
+  "regrip_pad": {"x": 300, "y": 250, "size": 70, "height": 5},
+  "cubes": 11,
+  "heights": {"safe_z": 380, "lowest_safe_z": 200, "approach": 120},
+  "wrist": {"min_joint5_deg": 20}
+}

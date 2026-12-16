@@ -1,50 +1,49 @@
 """The cube cell in RoboDK: the station and the fixed robot routines (proposal of 15 December 2026).
 
 A second RoboDK cell next to the letter cell (Project/Meetings/Cube_Cell_Design_2026-12-15.md in the
-course folder). Twelve letter cubes of 60 mm, CUBE_01 to CUBE_12, stand in a storage tray of 2 x 6
-pockets. A camera next to the tray reads the letter in front of a cube that the robot holds at
-CAMERA, and the robot puts cubes in a show rack, SHOW_1 to SHOW_6, with the wanted letter facing the
-operator. The cubes, the tray and the rack are the 3D models of the other project group, used with
-their permission (scripts/cube_models.py converts them to STL, which stays out of git for now).
-The robot is the Doosan M0609 with the OnRobot 2FG7, taken from robodk/Letter_Sort_M0609.rdk, which
-this module only reads.
+course folder). Up to twelve letter cubes of 60 mm, CUBE_01 to CUBE_12, stand in a storage tray of
+2 x 6 pockets. A camera on a tower next to the tray reads the letter on the face of a cube that the
+robot holds at CAMERA, and the robot puts cubes in a show rack, SHOW_1 to SHOW_6, with the wanted
+letter facing the operator. The cubes are the 3D models of the other project group, used with their
+permission (see robodk/models/cubes/MODELS.md). The cell is the real one as Daryl modelled it in
+RoboDK: the Doosan M0609 with the OnRobot 2FG7, the cabinet it stands on, the tray, the show rack
+("Kit") and the camera tower, taken from robodk/Cube_Cell_Daryl_source.rdk, which this module only reads
+and which is kept out of git (see SOURCE_HELP for where to get it).
 
-The layout (all in mm from the robot base, x towards the operator, who stands opposite the robot as
-in the letter cell, so -y is on the operator's left). The holder sizes are measured from the 3MF
-files. Where they stand on the table is our choice until the other group shares theirs (proposal).
-    Tray       two halves joined at y 0, so the pockets are 68 apart along y and the rows 80 apart along x.
-               TRAY_1 to TRAY_6 are the row nearer the operator (x 460), TRAY_7 to TRAY_12 the row nearer
-               the robot (x 380), both numbered from left to right for the operator (y -170 to 170).
-               The tray stands on the table (z 0), so the pocket floor is at z 5 and the rim at z 20.
-    Show rack  two halves joined at y 0, SHOW_1 to SHOW_6 at x 600 and y -200 to 200 (80 apart), read
-               from left to right by the operator, on a plinth of 125 mm. Each pocket is a 45 degree
-               V-groove along y with its apex 7.5 and its rim 43.5 above the bottom of the rack (so at
-               z 132.5 and 168.5), and a cube rests on one edge, tilted 45 degrees, with its front face up
-               towards the operator. The plinth keeps the wrist away from its singularity: on the table
-               (z 0) joint 5 crossed 0 on the way down to SHOW_3 and SHOW_4, RoboDK refused the straight
-               move and the cube hit the next one (15 December 2026). On the plinth joint 5 stays at 19.9
-               degrees or more on every descent into the rack (computed in RoboDK). Moving the rack
-               sideways by y 360 or more also kept joint 5 above 15, but then SHOW_6 is at the edge of
-               reach and cannot be reached at SAFE_Z, and no x from 440 to 760 kept it above 12.
-    Camera     a block of 60 x 60 x 100 at x 530, y -330 with a camera body on it that looks along -x,
-               towards the operator side of a cube held at CAMERA (x 420, y -330, cube centre at z 125),
-               so the camera sees the face that faces the operator when the cube is set down.
-    REGRIP     a flat pad at x 420, y 330 where the robot sets a cube down to grip it again (see below).
+The layout. Every position comes from config/cube_layout.json (ssm3.cube_layout), whose values are
+Daryl's estimates until Cristian measures the cell (proposal). The pocket centres are found in the
+meshes of Daryl's tray and rack when the station is built, and named as ssm3.cube_layout describes.
+With his values the operator stands at the front of the cabinet (+y) and reads the rack from there,
+so their left is +x and SHOW_1 is the pocket at the largest x (proposal, Cristian checks it). In the
+tray the cubes stand upright on the pocket floor. In the rack each pocket is a 45 degree V-groove
+along x, and a cube rests on one edge, tilted 45 degrees, with its front face up towards the
+operator. The camera tower's lens side is not known, so the lens is taken on the face that points
+at the robot (proposal), and the robot holds a cube there with the face it reads towards the lens.
+The regrip pad is a flat pad on the cabinet where the robot sets a cube down to grip it again.
 
 The gripper (measured in RoboDK on 15 December 2026). The 2FG7 joint runs from 0 to 55, and the
 gap between the fingers, 20 to 30 mm below the tool point, is the joint value plus 27.8 mm, so the
 widest opening is about 82.8 mm and a 60 mm cube fits. The fingers meet the cube faces at 32 (gap
 59.8). The fingers are about 7 mm thick and 33 mm wide and reach 34.5 mm below the tool point.
 
-Gripping (our choices from those numbers, all proposal). Between two cubes along a tray row there are
-only 8 mm, about one finger, so in the tray the fingers close along x, between the rows (20 mm). In
-the show rack the cube tilts about y, so the fingers must hold the two faces at the ends of the
-groove and close along y. So a cube held as it was picked from the tray can show only the two letters
-that are not under the fingers. For the other two, place() first sets the cube down on REGRIP, turns
-the gripper a quarter turn and grips it again. The plan-level calls do not change. The tool point is
-78 mm above the cube's bottom face (18 mm above its top), so the fingers hold the top 16.5 mm of the
-cube and their lowest corner stays above the rack rim when the cube is tilted. The gripper opens to
-40 (gap 67.8), not to 55, so an open finger stays clear of the next cube.
+Gripping (our choices from those numbers, all proposal). The tool point is 48 mm from the centre of
+the cube along the tool axis, so in a straight grip it is 18 mm above the cube and the fingers hold
+the top 16.5 mm. Between two cubes along a tray row there are only 8 mm, so in the tray the fingers
+close across the rows (20 mm), and in the rack they close along the groove, on the two faces at its
+ends. A grip is the turn of the fingers about the cube (0, 90, 180 or 270 degrees) and a tilt of
+0 or plus or minus 45 degrees about the finger axis: with a tilt the gripper leans 45 degrees while
+the cube stands upright, and the same grip holds a tilted cube in the rack with the gripper straight
+down. Every pose the robot uses is checked before it moves: it must be reachable, the straight move
+down to it must keep joint 5 at wrist.min_joint5_deg or more (near 0 the wrist is singular, RoboDK
+refuses the straight move and a joint move instead swung a cube into the next one on 15 December
+2026), and there must be a safe height above it (see below). Of the grips that pass, a straight one
+is taken when it can, else a tilted one. When the grip in hand does not pass where the cube must go,
+place() sets the cube down on REGRIP and grips it again with one that does.
+
+Safe heights (proposal). A joint move only starts and ends at the safe height of its own area: the
+highest tool height up to heights.safe_z that the arm reaches on a straight lift there, and never
+below heights.lowest_safe_z. Everything below that is a straight move, which RoboDK tests for a
+collision before the robot makes it.
 
 Only three routines exist, with names, never coordinates:
     pick(cube, position)    place(cube, position, turns)    scan_cube(position)
@@ -53,52 +52,47 @@ brings the next letter of the face order [-y, -x, +y, +x] to the front, as in ss
 faces the operator when the cube stands k quarter turns from the way it was modelled turned with -y
 to the operator. Collision checking is on by default, as in the letter cell (DD51).
 
-This module imports robodk, so only scripts/cube_robodk_run.py imports it. No test does.
+This module imports robodk, so only scripts/cube_robodk_run.py and scripts/cube_reach.py import it.
+No test does.
 
-Build the station (RoboDK open, models converted):
-    python -m ssm3.robodk_cubes --build      # writes robodk/Cube_Word_M0609.rdk
-Put the cubes back in TRAY_1 to TRAY_12 with their first letter to the front:
+Build the station (RoboDK open). robodk/Cube_Word_M0609.rdk is in the repository and opens as it is,
+so only a changed layout file needs a rebuild, which replaces that file:
+    python -m ssm3.robodk_cubes --build [--force]   # --force to replace an existing station
+Put the cubes back in TRAY_1 to TRAY_n with their first letter to the front:
     python -m ssm3.robodk_cubes --reset
 """
 
 import argparse
 import math
 import struct
+import tempfile
 import time
 from itertools import combinations
 from pathlib import Path
 
 from robodk import robolink, robomath
+from ssm3.cube_layout import (
+    LAYOUT_FILE,
+    ROOT,
+    SIDES,
+    lens_and_hold,
+    lens_direction,
+    load_layout,
+    name_show_pockets,
+    name_tray_pockets,
+    rack_pockets,
+    tray_pockets,
+    unused_pocket,
+)
 from ssm3.cubes import load_cube_letters
 from ssm3.robodk_cell import box, find, hide_axes, robot_and_base, station_items
 from ssm3.robodk_program import ik_seed, robot_pairs
 
-ROOT = Path(__file__).resolve().parents[2]
-SOURCE_STATION = ROOT / "robodk" / "Letter_Sort_M0609.rdk"   # only read, never saved
 STATION_FILE = ROOT / "robodk" / "Cube_Word_M0609.rdk"
 STATION_NAME = "Cube Word M0609"
 MODELS = ROOT / "robodk" / "models" / "cubes"
 
-# Measured from the 3MF files of the other project group (mm)
-CUBE = 60.0               # cube edge
-TRAY_PITCH = 68.0         # pocket to pocket along a tray row
-TRAY_ROW = 40.0           # a tray row is 40 from the middle of the tray
-TRAY_FLOOR = 5.0          # pocket floor above the bottom of the tray (the tray is 20 high)
-TRAY_HALF_JOIN = 100.0    # x of the joint face in a tray half's own frame
-SHOW_PITCH = 80.0         # pocket to pocket in the show rack
-RACK_HALF_JOIN = 129.0    # x of the joint face in the frame of the left rack half (the right one at -129)
-APEX_Z = 7.5              # where the two 45 degree walls of a V-groove meet, above the bottom of the rack
-RACK_RIM = 43.5           # top of the rack, above its bottom
-
-# Our layout on the table (proposal)
-TRAY_X = 420.0            # middle of the tray, between its two rows
-SHOW_X = 600.0            # line of the show rack
-PLINTH_H = 125.0          # the show rack stands on a plinth this high, see the docstring
-CAMERA_XY = (420.0, -330.0)     # where the robot holds a cube for the camera
-CAMERA_Z = 125.0                # height of the cube centre and the lens there
-STAND_X = 530.0                 # middle of the camera block
-REGRIP_XY = (420.0, 330.0)
-PAD_H = 5.0               # the regrip pad is as high as the tray floor, so a cube stands as it does in the tray
+CUBE = 60.0               # cube edge, from the 3MF files of the other project group (mm)
 
 # Measured on the 2FG7 in RoboDK (15 December 2026)
 GAP_AT_ZERO = 27.8        # finger gap at joint value 0, the gap grows 1 mm per unit
@@ -106,17 +100,19 @@ CLOSED_ON_CUBE = 32.0     # gap 59.8: the fingers meet the faces of a 60 mm cube
 OPEN_ON_CUBE = 40.0       # gap 67.8, about 4 mm beside each face (proposal)
 FINGER_REACH = 34.5       # the fingertips reach this far below the tool point
 
-GRIP_H = 78.0             # tool point above the cube's bottom face while it is held (proposal, see the docstring)
-APPROACH = 120.0          # lift above a place before going down
-SAFE_Z = 380.0            # tool height for a joint move across the cell, a held cube is then above 300
+HOLD = 48.0               # tool point from the centre of a held cube, along the tool axis (proposal)
 GRIP_TIME = 0.3
 READ_TOLERANCE = 20.0     # a cube whose centre is within this many mm of a position stands on it
+STEP = 10.0               # mm between two checks along a straight move
+TILTS = (0, 45, -45)
+GRIPS = tuple((g, t) for t in TILTS for g in (0, 90, 180, 270))
 
 FACES = ("-y", "-x", "+y", "+x")
 FACE_NORMALS = ((0, -1, 0), (-1, 0, 0), (0, 1, 0), (1, 0, 0))
 
 BLUE, WHITE = [0.1, 0.3, 0.75, 1], [0.97, 0.97, 0.97, 1]
 CUBE_NAME = "CUBE_{:02d}"
+PAD_NAME, CAMERA_BODY, LENS_NAME = "Regrip_Pad", "Camera_Body", "Camera_Lens"
 
 
 class CellError(RuntimeError):
@@ -125,61 +121,72 @@ class CellError(RuntimeError):
 
 # Positions and poses
 
-def tray_xy(n):
-    """TRAY_1 to TRAY_6: the row nearer the operator, TRAY_7 to TRAY_12 the row nearer the robot,
-    each from the operator's left (-y) to the right."""
-    row, i = divmod(n - 1, 6)
-    return (TRAY_X + TRAY_ROW if row == 0 else TRAY_X - TRAY_ROW, (i - 2.5) * TRAY_PITCH)
-
-
-def show_xy(n):
-    return (SHOW_X, (n - 3.5) * SHOW_PITCH)
-
-
 def kind(position):
     return position.split("_")[0] if "_" in position else position
 
 
-def yaw(front):
-    """The turn of a cube about z that puts face index front (0 is -y) towards the operator (+x)."""
-    return math.radians(90 + 90 * front)
+def yaw(front, direction_deg):
+    """The turn of a cube about z (radians) that puts face index front (0 is -y) towards direction_deg."""
+    return math.radians(direction_deg + 90 + 90 * front)
 
 
-def rest_pose(position, x, y, front):
-    """The pose of a cube (its model frame: bottom centre, as modelled) standing on a position."""
+def show_tilt(operator_deg):
+    """The tilt of a cube in the show rack: 45 degrees about the groove, so the face towards the operator
+    turns up towards them."""
+    turn = math.radians(operator_deg - 90)
+    return robomath.rotz(turn) * robomath.rotx(math.pi / 4) * robomath.rotz(-turn)
+
+
+def rest_pose(position, centre, front, layout):
+    """The pose of a cube (its model frame: bottom centre, as modelled) on a position, with face front
+    towards the operator, or towards the lens at CAMERA. centre is where the middle of the cube is."""
+    operator = layout["operator"]["direction_deg"]
     k = kind(position)
     if k == "SHOW":
-        centre = PLINTH_H + APEX_Z + CUBE / 2 * math.sqrt(2)
-        return (robomath.transl(x, y, centre) * robomath.roty(math.radians(-45)) * robomath.rotz(yaw(front))
-                * robomath.transl(0, 0, -CUBE / 2))
-    if k == "CAMERA":
-        return robomath.transl(x, y, CAMERA_Z - CUBE / 2) * robomath.rotz(yaw(front))
-    return robomath.transl(x, y, TRAY_FLOOR) * robomath.rotz(yaw(front))
+        turn = show_tilt(operator) * robomath.rotz(yaw(front, operator))
+    elif k == "CAMERA":
+        turn = robomath.rotz(yaw(front, lens_direction(layout)))
+    else:
+        turn = robomath.rotz(yaw(front, operator))
+    return robomath.transl(*centre) * turn * robomath.transl(0, 0, -CUBE / 2)
 
 
-def grasp(g):
-    """The tool pose relative to the cube for grip g: g 0 or 180 closes the fingers along the cube's
-    own x axis, 90 or 270 along its y axis."""
-    return robomath.transl(0, 0, GRIP_H) * robomath.rotx(math.pi) * robomath.rotz(math.radians(g))
+def grasp(grip):
+    """The tool pose relative to the cube (its model frame) for grip (g, t): the fingers close along the
+    cube's own x axis turned by g degrees about its z, and the gripper leans t degrees about that axis."""
+    g, t = grip
+    return (robomath.transl(0, 0, CUBE / 2) * robomath.rotz(math.radians(g)) * robomath.rotx(math.radians(t))
+            * robomath.transl(0, 0, HOLD) * robomath.rotx(math.pi))
 
 
-def fingers_fit(position, tool_pose):
-    """True when the fingers close along the direction this kind of position needs (see the docstring)."""
-    fx, fy = tool_pose.VX()[0], tool_pose.VX()[1]
+def fingers_fit(position, tool_pose, layout):
+    """True when the fingers close level and along the direction this kind of position needs: across the
+    tray rows, along the rack grooves, any level direction on the pad and at the camera."""
+    fx, fy, fz = tool_pose.VX()
+    if abs(fz) > 0.1:
+        return False
     k = kind(position)
     if k == "TRAY":
-        return abs(fx) > 0.9
-    if k == "SHOW":
-        return abs(fy) > 0.9
-    return True
+        direction = math.radians(layout["tray"]["turn_deg"] + 90)    # the tray rows run along its own x
+    elif k == "SHOW":
+        direction = math.radians(layout["rack"]["turn_deg"])         # the grooves run along its own x
+    else:
+        return True
+    return abs(fx * math.cos(direction) + fy * math.sin(direction)) > 0.9
 
 
-def front_face(pose):
-    """The side face of a cube with this pose that points most towards the operator (+x)."""
-    rot = [pose.VX(), pose.VY()]
-    scores = []
-    for nx, ny, _ in FACE_NORMALS:
-        scores.append(nx * rot[0][0] + ny * rot[1][0])
+def tilt_fits(position, tool_pose):
+    """True when the gripper points down enough for this kind of position. At CAMERA it must point straight
+    down, because the cube turns about the tool axis there and must stay upright."""
+    down = -tool_pose.VZ()[2]
+    return down > 0.999 if kind(position) == "CAMERA" else down > 0.6
+
+
+def front_face(pose, operator_deg):
+    """The side face of a cube with this pose that points most towards the operator."""
+    vx, vy = pose.VX(), pose.VY()
+    towards = (math.cos(math.radians(operator_deg)), math.sin(math.radians(operator_deg)))
+    scores = [sum((nx * vx[i] + ny * vy[i]) * towards[i] for i in range(2)) for nx, ny, _ in FACE_NORMALS]
     return max(range(4), key=lambda k: scores[k])
 
 
@@ -213,6 +220,100 @@ def shape(rdk, parts, name):
     return item
 
 
+# Reach, for the Cell and for scripts/cube_reach.py
+
+def _wrap(angle):
+    """An angle in degrees brought into -180 to 180."""
+    return (angle + 180) % 360 - 180
+
+
+def wrist_margin(joints):
+    """How far joint 5 is from the wrist singularity (0 or 180 degrees), in degrees."""
+    angle = abs(_wrap(joints[4]))
+    return min(angle, 180 - angle)
+
+
+def _distance(a, b):
+    return sum(abs(a[i, j] - b[i, j]) for i in range(3) for j in range(4))
+
+
+def ik_all(robot, pose):
+    """All joint solutions of the robot for a tool pose in its frame."""
+    found = robot.SolveIK_All(pose, robot.PoseTool(), robot.PoseFrame())
+    return [[found[i, j] for i in range(6)] for j in range(found.size(1))] if found.size(0) >= 6 else []
+
+
+def solve_near(robot, pose, reference):
+    """The solution nearest to reference in joints 1 to 5, unwound towards it, or None when out of reach."""
+    solutions = ik_all(robot, pose)
+    if not solutions:
+        return None
+    joints = min(solutions, key=lambda s: sum(abs(_wrap(s[i] - reference[i])) for i in range(5)))
+    joints[:5] = [reference[i] + _wrap(joints[i] - reference[i]) for i in range(5)]
+    return joints
+
+
+def seed(pose):
+    """The elbow-up arm of robodk_program.ik_seed for the place of a tool pose."""
+    x, y = pose.Pos()[:2]
+    return ik_seed(x, y)
+
+
+def path(a, b):
+    """Tool poses along a straight move from a to b, about STEP mm or 5 degrees apart, b included."""
+    x, y, z, w, p, r = robomath.Pose_2_UR(robomath.invH(a) * b)
+    steps = max(1, int(math.dist((0, 0, 0), (x, y, z)) / STEP), int(math.degrees(math.dist((0, 0, 0), (w, p, r))) / 5))
+    return [a * robomath.UR_2_Pose([v * i / steps for v in (x, y, z, w, p, r)]) for i in range(1, steps + 1)]
+
+
+def line_joint5(robot, a, b, start=None):
+    """The smallest |joint 5| along a straight move from tool pose a to b, or None when a point on the way
+    cannot be reached or the arm would jump to another solution (more than 30 degrees in a joint 1 to 5)."""
+    joints = start or solve_near(robot, a, seed(a))
+    if joints is None:
+        return None
+    smallest = wrist_margin(joints)
+    for pose in path(a, b):
+        following = solve_near(robot, pose, joints)
+        if following is None or any(abs(following[i] - joints[i]) > 30 for i in range(5)):
+            return None
+        joints = following
+        smallest = min(smallest, wrist_margin(joints))
+    return smallest
+
+
+def highest_above(robot, pose, top, min_joint5):
+    """The highest tool height up to top that a straight lift from pose reaches with |joint 5| at
+    min_joint5 or more on the way, or None when pose itself cannot be reached."""
+    joints = solve_near(robot, pose, seed(pose))
+    if joints is None:
+        return None
+    z0 = best = pose.Pos()[2]
+    while best < top - 1e-6:
+        z = min(top, best + STEP)
+        following = solve_near(robot, robomath.transl(0, 0, z - z0) * pose, joints)
+        if (following is None or any(abs(following[i] - joints[i]) > 30 for i in range(5))
+                or wrist_margin(following) < min_joint5):
+            break
+        joints, best = following, z
+    return best
+
+
+def grip_check(robot, tool_pose, layout):
+    """What the cell needs of a pose it grips or sets a cube down at, from straight above it. Returns a dict:
+    reach (the pose itself), approach (heights.approach above it), joint5 (the smallest |joint 5| on the
+    straight move between them, None when there is none), safe (the safe height above the approach, see the
+    module docstring) and ok (all of them fine)."""
+    heights, limit = layout["heights"], layout["wrist"]["min_joint5_deg"]
+    above = robomath.transl(0, 0, heights["approach"]) * tool_pose
+    reach = solve_near(robot, tool_pose, seed(tool_pose)) is not None
+    approach = solve_near(robot, above, seed(above)) is not None
+    joint5 = line_joint5(robot, above, tool_pose) if reach and approach else None
+    safe = highest_above(robot, above, heights["safe_z"], limit) if approach else None
+    ok = joint5 is not None and joint5 >= limit and safe is not None and safe >= heights["lowest_safe_z"]
+    return {"reach": reach, "approach": approach, "joint5": joint5, "safe": safe, "ok": ok}
+
+
 # The robot side
 
 class Cell:
@@ -221,16 +322,21 @@ class Cell:
     the robot moves and keeps that record up to date.
 
     With collisions on (the default), RoboDK checks every move of the arm, the gripper and the held
-    cube against the table, the tray halves, the rack halves, the camera stand, the regrip pad and the
-    other cubes, and the arm against itself (robodk_program.robot_pairs). The gripper is checked against
-    the tray and the rack at all times, also while it goes straight down into a pocket, because the
-    fingers must never touch them. Only the held cube may touch the holder it is set into during that
-    last straight move. A collision stops the robot where it hit and the call ends with a CellError.
+    cube against the cabinet, the tray, the rack, the camera tower, the regrip pad and the other cubes,
+    and the arm against itself (robodk_program.robot_pairs). The gripper is checked against the tray
+    and the rack at all times, also while it goes straight down into a pocket, because the fingers must
+    never touch them. Only the held cube may touch the holder it is set into during that last straight
+    move (and the cabinet in the tray, whose pocket floor is level with the cabinet top in Daryl's
+    station). A collision stops the robot where it hit and the call ends with a CellError.
     """
 
-    def __init__(self, rdk, collisions=True, letters=None):
+    def __init__(self, rdk, collisions=True, letters=None, layout=None):
         self.rdk = rdk
+        self.layout = layout or load_layout()
         self.letters = letters or load_cube_letters()
+        self.operator = self.layout["operator"]["direction_deg"]
+        self.min_joint5 = self.layout["wrist"]["min_joint5_deg"]
+        self.used_pockets = self.layout["cubes"]      # TRAY_1 to TRAY_n are used, see cube_layout.unused_pocket
         self.robot, self.base = robot_and_base(rdk)
         tools = [t for t in station_items(rdk, robolink.ITEM_TYPE_TOOL) if t.Parent() == self.robot]
         if not tools:
@@ -238,14 +344,17 @@ class Cell:
         self.tool = tools[0]
         grippers = [g for g in station_items(rdk, robolink.ITEM_TYPE_ROBOT) if "2FG7" in g.Name()]
         self.gripper = grippers[0] if grippers else None
-        self.positions = {t.Name(): t for t in station_items(rdk, robolink.ITEM_TYPE_TARGET)
-                          if kind(t.Name()) in ("TRAY", "SHOW", "CAMERA", "REGRIP")}
-        missing = [name for name in ("CAMERA", "REGRIP") if name not in self.positions]
+        targets = {t.Name(): t for t in station_items(rdk, robolink.ITEM_TYPE_TARGET)
+                   if kind(t.Name()) in ("TRAY", "SHOW", "CAMERA", "REGRIP")}
+        missing = [name for name in ("CAMERA", "REGRIP") if name not in targets]
         if missing:
             raise CellError(f"the station has no target {', '.join(missing)}, open {STATION_FILE.name}")
+        # A target holds a tool pose, and the cube centre is HOLD along the tool axis from it for every grip
+        self.centres = {name: tuple((self._local(t) * robomath.transl(0, 0, HOLD)).Pos())
+                        for name, t in targets.items()}
         self.cubes = {o.Name(): o for o in station_items(rdk, robolink.ITEM_TYPE_OBJECT)
                       if o.Name().startswith("CUBE_")}
-        self.lens = find(rdk, "Camera_Lens", robolink.ITEM_TYPE_FRAME)
+        self.lens = find(rdk, LENS_NAME, robolink.ITEM_TYPE_FRAME)
         self.robot.setPoseFrame(self.base)
         self.robot.setPoseTool(self.tool)
         self.robot.setSpeed(300, 90)
@@ -253,6 +362,9 @@ class Cell:
         self.holding, self.grip = (held[0], self._grip_of(self.cubes[held[0]])) if held else (None, None)
         self.front = {}
         self.at = self._read_state()
+        self._fit_cache = {}
+        self.obstacles = [self.layout[part]["object"] for part in ("table", "tray", "rack", "camera")] + \
+                         [CAMERA_BODY, PAD_NAME]
         self.collisions, self.collided, self._watched = collisions, False, None
         self.regrips, self.hits = 0, []
         if not collisions:
@@ -267,22 +379,16 @@ class Cell:
     def _local(self, item):
         return robomath.invH(self.base.PoseAbs()) * item.PoseAbs()
 
-    def _xy(self, position):
-        """Where the centre of a cube on position is, seen from above. A target holds the tool pose, which in
-        the show rack is tilted and so about 34 mm off the cube centre, so the centre is worked out from it."""
-        x, y, _ = (self.positions[position].Pose() * robomath.transl(0, 0, GRIP_H - CUBE / 2)).Pos()
-        return x, y
-
     def _read_state(self):
-        at = {p: None for p in self.positions if kind(p) in ("TRAY", "SHOW", "REGRIP")}
+        at = {p: None for p in self.centres if kind(p) in ("TRAY", "SHOW", "REGRIP")}
         for name, cube in self.cubes.items():
             pose = self._local(cube)
-            self.front[name] = front_face(pose)
+            self.front[name] = front_face(pose, self.operator)
             if name == self.holding:
                 continue
             cx, cy, _ = (pose * robomath.transl(0, 0, CUBE / 2)).Pos()
             for position in at:
-                x, y = self._xy(position)
+                x, y, _ = self.centres[position]
                 if math.hypot(cx - x, cy - y) < READ_TOLERANCE:
                     if at[position]:
                         raise CellError(f"{at[position]} and {name} both stand on {position}, put one back")
@@ -292,7 +398,7 @@ class Cell:
     def _grip_of(self, cube):
         """The grip of a held cube, read from where it hangs on the tool."""
         relative = robomath.invH(self.tool.PoseAbs()) * cube.PoseAbs()
-        return min((0, 90, 180, 270), key=lambda g: _distance(robomath.invH(grasp(g)), relative))
+        return min(GRIPS, key=lambda grip: _distance(robomath.invH(grasp(grip)), relative))
 
     def front_letter(self, cube):
         return self.letters[cube][self.front[cube]]
@@ -305,11 +411,9 @@ class Cell:
     # Collisions
 
     def _collision_parts(self):
-        names = ("Table", "Tray_Half_1", "Tray_Half_2", "Show_Rack_Left", "Show_Rack_Right", "Show_Plinth",
-                 "Camera_Stand", "Regrip_Pad")
         objects = [({item.Name()}, item, 0) for item in station_items(self.rdk, robolink.ITEM_TYPE_OBJECT)
-                   if item.Name() in names or item.Name().startswith("CUBE_")]
-        missing = sorted(set(names) - {next(iter(n)) for n, _, _ in objects})
+                   if item.Name() in self.obstacles or item.Name().startswith("CUBE_")]
+        missing = sorted(set(self.obstacles) - {next(iter(n)) for n, _, _ in objects})
         if missing:
             raise CellError(f"the station has no {', '.join(missing)}, so it cannot be checked for collisions")
         links = self._links(self.robot, objects[0][1])
@@ -325,25 +429,23 @@ class Cell:
             count += 1
         return list(range(count))
 
-    def _holder(self, position):
-        """The object a position belongs to."""
+    def _holders(self, position):
+        """The objects the held cube may touch while it goes straight into or out of position."""
         k = kind(position)
         if k == "REGRIP":
-            return "Regrip_Pad"
-        if k == "CAMERA":
-            return None
-        _, y = self._xy(position)
+            return {PAD_NAME}
         if k == "TRAY":
-            return "Tray_Half_1" if y < 0 else "Tray_Half_2"
-        return "Show_Rack_Left" if y < 0 else "Show_Rack_Right"
+            return {self.layout["tray"]["object"], self.layout["table"]["object"]}
+        if k == "SHOW":
+            return {self.layout["rack"]["object"]}
+        return set()
 
     def wanted_pairs(self, near=None):
         """The (moving part, obstacle) pairs to check in the next move. near: the position the gripper
         goes straight down to or up from, whose holder the held cube may touch."""
         movers = ["arm", "gripper"] + ([self.holding] if self.holding else [])
-        obstacles = ["Table", "Tray_Half_1", "Tray_Half_2", "Show_Rack_Left", "Show_Rack_Right", "Show_Plinth",
-                     "Camera_Stand", "Regrip_Pad"] + sorted(c for c in self.cubes if c != self.holding)
-        touched = {(self.holding, self._holder(near))} if near and self.holding else set()
+        obstacles = self.obstacles + sorted(c for c in self.cubes if c != self.holding)
+        touched = {(self.holding, name) for name in self._holders(near)} if near and self.holding else set()
         return {(m, o) for m in movers for o in obstacles if (m, o) not in touched} | robot_pairs(self._arm_links)
 
     def _watch(self, near=None):
@@ -390,29 +492,53 @@ class Cell:
         """Joints for a tool pose, elbow up (robodk_program.ik_seed), with joint 6 as near to reference as
         its limits allow (the same pose repeats every 360 degrees of joint 6). limits False leaves joint 6
         unwound past its limits, for a series of turns that is shifted back as a whole."""
-        x, y = pose.Pos()[:2]
-        seed = ik_seed(x, y)
         # SolveIK from the seed alone gave another arm for some grips on 15 December 2026 (joint 1 at -200,
         # or the elbow down at a camera turn), so all solutions are asked and the one nearest the seed in
         # joints 1 to 5 is taken. Joint 6 follows below.
-        found = self.robot.SolveIK_All(pose, self.robot.PoseTool(), self.robot.PoseFrame())
-        solutions = [[found[i, j] for i in range(6)] for j in range(found.size(1))] if found.size(0) >= 6 else []
-        if not solutions:
+        joints = solve_near(self.robot, pose, seed(pose))
+        if joints is None:
             raise CellError("a position cannot be reached")
-        joints = min(solutions, key=lambda s: sum(abs(_wrap(s[i] - seed[i])) for i in range(5)))
-        joints[:5] = [seed[i] + _wrap(joints[i] - seed[i]) for i in range(5)]
         ref = self.robot.Joints().list()[5] if reference is None else reference
         options = [joints[5] + 360 * n for n in range(-3, 4) if not limits or -360 <= joints[5] + 360 * n <= 360]
         joints[5] = min(options, key=lambda j: abs(j - ref))
         return joints
 
+    def _line_free(self, pose):
+        """True when a straight move from here to pose keeps |joint 5| at the limit or more and RoboDK finds
+        it reachable and free of collisions. RoboDK tests it by moving the arm, so it is put back after."""
+        now = self.robot.Joints().list()
+        joint5 = line_joint5(self.robot, self.robot.Pose(), pose, list(now))
+        if joint5 is None or joint5 < self.min_joint5:
+            return False
+        try:
+            free = self.robot.MoveL_Test(now, pose) == 0
+        finally:
+            self.robot.setJoints(now)
+        return free
+
+    def _safe_height(self, pose):
+        """The safe height above a tool pose: the highest tool height up to heights.safe_z that a straight
+        lift reaches there (see the module docstring), or None when that is below heights.lowest_safe_z."""
+        heights = self.layout["heights"]
+        z = pose.Pos()[2]
+        top = z if z >= heights["safe_z"] else highest_above(self.robot, pose, heights["safe_z"], self.min_joint5)
+        return top if top is not None and top >= heights["lowest_safe_z"] - 1 else None
+
     def _move(self, pose=None, linear=False, joints=None):
         """One move. linear: a straight move, which is never replaced by a joint move, because near the
-        wrist singularity that swung a tilted cube sideways into the next cube on 15 December 2026. When
-        RoboDK refuses the straight move, the call stops with a CellError and the robot stays where it
-        is. A joint move is only allowed from and to SAFE_Z or higher (see _rotate for a turn in place)."""
+        wrist singularity that swung a tilted cube sideways into the next cube on 15 December 2026. When the
+        straight move would bring joint 5 under the limit, or RoboDK refuses it, the call stops with a
+        CellError and the robot stays where it is. A joint move only starts and ends at the safe height of
+        its own area (see _rotate for a turn in place)."""
         try:
             if linear:
+                joint5 = line_joint5(self.robot, self.robot.Pose(), pose, self.robot.Joints().list())
+                if joint5 is None:
+                    raise CellError("a straight move has no solution all the way (out of reach, or the arm would "
+                                    "jump to another solution), so the robot does not make it")
+                if joint5 < self.min_joint5:
+                    raise CellError(f"a straight move would bring joint 5 to {joint5:.1f} degrees (under "
+                                    f"{self.min_joint5:g}), so the robot does not make it")
                 try:
                     self.robot.MoveL(pose)
                 except robolink.TargetReachError:
@@ -421,8 +547,10 @@ class Cell:
                 return
             target = joints if joints is not None else self._solve(pose)
             end = self.robot.SolveFK(target) * self.robot.PoseTool()
-            if min(self.robot.Pose().Pos()[2], end.Pos()[2]) < SAFE_Z - 1:
-                raise CellError("a joint move below SAFE_Z was asked for, the robot does not make it")
+            for where in (self.robot.Pose(), end):
+                safe = self._safe_height(where)
+                if safe is None or where.Pos()[2] < safe - 1:
+                    raise CellError("a joint move below the safe height was asked for, the robot does not make it")
             self.robot.MoveJ(target)
         except robolink.TargetReachError:
             raise CellError("a position cannot be reached") from None
@@ -440,21 +568,31 @@ class Cell:
         except robolink.StoppedError as error:
             raise self._stopped(error) from None
 
+    def _lift(self):
+        """Go straight up to the safe height where the arm is."""
+        here = self.robot.Pose()
+        top = self._safe_height(here)
+        if top is None:
+            raise CellError("there is no safe height above the arm, so it cannot leave")
+        if here.Pos()[2] < top - 0.5:
+            self._move(robomath.transl(0, 0, top - here.Pos()[2]) * here, linear=True)
+
     def _travel(self, pose):
-        """Go to an approach pose in a straight line when the arm can, so a held cube stays at the approach
-        height. When there is no straight line, the arm goes straight up to SAFE_Z (unless it is higher
-        already, as at home), makes the joint move to SAFE_Z above the pose and comes straight down (proposal)."""
-        try:
-            self.robot.MoveL(pose)
+        """Go to an approach pose. In a straight line when that line is reachable, keeps joint 5 clear and is
+        free of collisions. Otherwise straight up to the safe height, across (straight when it can, else a
+        joint move) to the safe height above the pose and straight down (proposal)."""
+        if self._line_free(pose):
+            self._move(pose, linear=True)
             return
-        except robolink.TargetReachError:
-            pass
-        except robolink.StoppedError as error:
-            raise self._stopped(error) from None
-        here = self.robot.Pose()     # the tool pose in the robot base frame
-        if here.Pos()[2] < SAFE_Z:
-            self._move(robomath.transl(0, 0, SAFE_Z - here.Pos()[2]) * here, linear=True)
-        self._move(robomath.transl(0, 0, SAFE_Z - pose.Pos()[2]) * pose)
+        self._lift()
+        top = self._safe_height(pose)
+        if top is None:
+            raise CellError("there is no safe height above the next position")
+        above = robomath.transl(0, 0, top - pose.Pos()[2]) * pose
+        if self._line_free(above):
+            self._move(above, linear=True)
+        else:
+            self._move(above)
         self._move(pose, linear=True)
 
     def _set_gripper(self, value):
@@ -462,16 +600,35 @@ class Cell:
             self.gripper.setJoints([value])
             time.sleep(GRIP_TIME)
 
-    def _tool_pose(self, position, front, g):
-        x, y = self._xy(position)
-        return rest_pose(position, x, y, front) * grasp(g)
+    def _tool_pose(self, position, front, grip):
+        return rest_pose(position, self.centres[position], front, self.layout) * grasp(grip)
 
-    @staticmethod
-    def _above(pose):
-        return robomath.transl(0, 0, APPROACH) * pose
+    def _above(self, pose):
+        return robomath.transl(0, 0, self.layout["heights"]["approach"]) * pose
 
-    def _go_down_and_grip(self, position, cube, g):
-        tool_pose = self._tool_pose(position, self.front[cube], g)
+    def _fits(self, position, front, grip):
+        """True when grip may grip or set down a cube on position with face front towards the operator (see
+        the module docstring). Kept, because the answer depends on the layout only."""
+        key = (position, front, grip)
+        if key not in self._fit_cache:
+            pose = self._tool_pose(position, front, grip)
+            self._fit_cache[key] = (fingers_fit(position, pose, self.layout) and tilt_fits(position, pose)
+                               and grip_check(self.robot, pose, self.layout)["ok"])
+        return self._fit_cache[key]
+
+    def _choose(self, position, front, grips):
+        """Of the grips that fit position, a straight one when there is one, else a tilted one, and of those
+        the one whose joints are nearest to the arm now. None when none fits."""
+        now = self.robot.Joints().list()
+        for straight in (True, False):
+            fitting = [g for g in grips if (g[1] == 0) == straight and self._fits(position, front, g)]
+            if fitting:
+                return min(fitting, key=lambda g: sum(abs(_wrap(a - b)) for a, b in zip(
+                    self._solve(self._tool_pose(position, front, g)), now, strict=True)))
+        return None
+
+    def _go_down_and_grip(self, position, cube, grip):
+        tool_pose = self._tool_pose(position, self.front[cube], grip)
         self._set_gripper(OPEN_ON_CUBE)
         self._watch()
         self._travel(self._above(tool_pose))
@@ -481,49 +638,42 @@ class Cell:
         self.cubes[cube].setParentStatic(self.tool)
         if position in self.at:
             self.at[position] = None
-        self.holding, self.grip = cube, g
+        self.holding, self.grip = cube, grip
         self._watch(position)
         self._move(self._above(tool_pose), linear=True)
 
     def _set_down(self, position, front):
         """Set the held cube down on position with face front towards the operator, open and go up."""
         cube = self.holding
+        if not self._fits(position, front, self.grip):
+            raise CellError(f"the grip in hand does not fit {position}")      # place() grips again first
         tool_pose = self._tool_pose(position, front, self.grip)
-        if not fingers_fit(position, tool_pose):
-            raise CellError(f"the fingers would close the wrong way for {position}")  # place() regrips first
         self._watch()
         self._travel(self._above(tool_pose))
         self._watch(position)
         self._move(tool_pose, linear=True)
         self._set_gripper(OPEN_ON_CUBE)
         self.cubes[cube].setParentStatic(self.rdk.ActiveStation())
-        x, y = self._xy(position)
-        self.cubes[cube].setPoseAbs(self.base.PoseAbs() * rest_pose(position, x, y, front))   # exactly on the spot
+        self.cubes[cube].setPoseAbs(self.base.PoseAbs() * rest_pose(position, self.centres[position], front,
+                                                                     self.layout))   # exactly on the spot
         self.at[position], self.front[cube] = cube, front
         self.holding, self.grip = None, None
         self._watch(position)
         self._move(self._above(tool_pose), linear=True)
 
-    def _best_grip(self, position, cube, grips):
-        """Of the grips that fit position, the one whose joints are nearest to the arm now."""
-        fitting = [g for g in grips if fingers_fit(position, self._tool_pose(position, self.front[cube], g))]
-        now = self.robot.Joints().list()
-
-        def cost(g):
-            try:
-                joints = self._solve(self._tool_pose(position, self.front[cube], g))
-            except CellError:
-                return math.inf
-            return sum(abs(a - b) for a, b in zip(joints, now, strict=True))
-
-        best = min(fitting, key=cost) if fitting else None
-        if best is None or cost(best) == math.inf:
-            raise CellError(f"{cube} cannot be gripped on {position}")
-        return best
+    def _unused(self, position):
+        """The reason a tray pocket is not used in this layout (cube_layout.unused_pocket), or None. With Daryl's
+        positions TRAY_12 cannot be reached safely (see config/cube_layout.json)."""
+        if unused_pocket(position, self.used_pockets):
+            return (f"{position} is not used in this layout (cubes is {self.used_pockets} in config/cube_layout.json, "
+                    f"so only TRAY_1 to TRAY_{self.used_pockets} hold cubes)")
+        return None
 
     def _check_pick(self, cube, position):
         if position not in self.at:
             return f"unknown position {position}"
+        if self._unused(position):
+            return self._unused(position)
         if self.holding:
             return f"the gripper already holds {self.holding}"
         if self.at[position] != cube:
@@ -533,6 +683,8 @@ class Cell:
     def _check_place(self, cube, position, turns):
         if position not in self.at or kind(position) == "REGRIP":
             return f"unknown position {position}"
+        if self._unused(position):
+            return self._unused(position)
         if self.holding != cube:
             return f"the gripper does not hold {cube}"
         if self.at[position]:
@@ -548,29 +700,47 @@ class Cell:
         if reason:
             raise CellError(reason)
         print(f"  pick({cube}, {position})")
-        self._go_down_and_grip(position, cube, self._best_grip(position, cube, (0, 90, 180, 270)))
+        grip = self._choose(position, self.front[cube], GRIPS)
+        if grip is None:
+            raise CellError(f"{cube} cannot be gripped on {position}: no grip is reachable with a safe height above "
+                            f"it and joint 5 at {self.min_joint5:g} degrees or more (see scripts/cube_reach.py)")
+        self._go_down_and_grip(position, cube, grip)
 
     def place(self, cube, position, turns=0):
         """Place the held cube on position, turned by turns quarter turns (counter-clockwise seen from
-        above) from how it stood where it was picked. When the fingers hold the face that must face
-        the operator, or close the wrong way for the position, the cube is first gripped again on REGRIP."""
+        above) from how it stood where it was picked. When the grip in hand does not fit there (the fingers
+        hold the face that must show, close the wrong way or bring the wrist too near its singularity), the
+        cube is first gripped again on REGRIP."""
         reason = self._check_place(cube, position, turns)
         if reason:
             raise CellError(reason)
         front = (self.front[cube] + turns) % 4
         print(f"  place({cube}, {position}, turns={turns % 4}): {self.letters[cube][front]} to the front")
-        if not fingers_fit(position, self._tool_pose(position, front, self.grip)):
-            self.regrip()
+        if not self._fits(position, front, self.grip):
+            self.regrip(position, front)
         self._set_down(position, front)
 
-    def regrip(self):
-        """Set the held cube down on REGRIP as it stands, and grip it again a quarter turn further."""
-        cube = self.holding
-        print(f"    regrip {cube} on REGRIP (the fingers held the face that must show)")
+    def regrip(self, position, front):
+        """Set the held cube down on REGRIP and grip it again with a grip that fits position with face front
+        towards the operator. The cube is set down on the pad with that face towards the operator when it can, so
+        a gripper that leans for the rack leans away from the robot base there. Leaning towards it folded the
+        elbow until the arm hit itself (link 1 with link 4, joint 3 at 137 degrees, 16 December 2026)."""
+        cube, old = self.holding, self.grip
+        if self.at.get("REGRIP"):
+            raise CellError(f"the regrip pad is taken by {self.at['REGRIP']}")
+        fronts = list(dict.fromkeys([front, self.front[cube], 0, 1, 2, 3]))
+        for pad_front in fronts:
+            if not self._fits("REGRIP", pad_front, old):
+                continue
+            new = self._choose(position, front, [g for g in GRIPS if g != old and self._fits("REGRIP", pad_front, g)])
+            if new is not None:
+                break
+        else:
+            raise CellError(f"no grip on REGRIP fits {position} for {cube}")
+        print(f"    regrip {cube} on REGRIP (grip {old[0]}/{old[1]} to {new[0]}/{new[1]} for {position})")
         self.regrips += 1
-        old = self.grip
-        self._set_down("REGRIP", self.front[cube])
-        self._go_down_and_grip("REGRIP", cube, self._best_grip("REGRIP", cube, ((old + 90) % 360, (old + 270) % 360)))
+        self._set_down("REGRIP", pad_front)
+        self._go_down_and_grip("REGRIP", cube, new)
 
     def _turn_joints(self, front):
         """The joints at CAMERA for four quarter turns, and the way they turn: +1 shows front, front + 1, ...
@@ -595,7 +765,7 @@ class Cell:
         """The simulated camera: the letter on the face of the held cube that points at the lens. It reads
         the pose of the cube in RoboDK and the cube data, no image (proposal, the other group's vision
         model can take its place later)."""
-        lens = self._local(self.lens).Pos() if self.lens is not None else (STAND_X, CAMERA_XY[1], CAMERA_Z)
+        lens = self._local(self.lens).Pos() if self.lens is not None else lens_and_hold(self.layout)[0]
         cube = self.holding
         return self.letters[cube][face_towards(self._local(self.cubes[cube]), lens)]
 
@@ -609,6 +779,8 @@ class Cell:
             raise CellError(f"there is no cube on {position}")
         self.pick(cube, position)
         front = self.front[cube]
+        if not self._fits("CAMERA", front, self.grip):
+            self.regrip("CAMERA", front)
         above = self._above(self._tool_pose("CAMERA", front, self.grip))
         # From above, so the move does not swing the cube through the camera (it did on 15 December 2026)
         self._watch()
@@ -623,6 +795,8 @@ class Cell:
         if seen[4] != seen[0]:
             raise CellError(f"after four quarter turns the camera read {seen[4]} on {cube}, not {seen[0]}")
         self._move(above, linear=True)
+        if not self._fits(position, front, self.grip):
+            self.regrip(position, front)
         self._set_down(position, front)
         # Turned clockwise, the camera saw front, front - 1, front - 2, front - 3: give them in face order
         return seen[:4] if way == 1 else [seen[0], seen[3], seen[2], seen[1]]
@@ -632,19 +806,8 @@ class Cell:
             print("The robot stays where it hit in RoboDK.")
             return
         self._watch()
-        here = self.robot.Pose()
-        if here.Pos()[2] < SAFE_Z:
-            self._move(robomath.transl(0, 0, SAFE_Z - here.Pos()[2]) * here, linear=True)
+        self._lift()
         self._move(joints=self.robot.JointsHome())
-
-
-def _wrap(angle):
-    """An angle in degrees brought into -180 to 180."""
-    return (angle + 180) % 360 - 180
-
-
-def _distance(a, b):
-    return sum(abs(a[i, j] - b[i, j]) for i in range(3) for j in range(4))
 
 
 # The station
@@ -660,23 +823,31 @@ def open_station(rdk, path=STATION_FILE):
     return rdk.AddFile(str(path))
 
 
-def connect(station=STATION_FILE, collisions=True):
+def connect(station=STATION_FILE, collisions=True, layout=None):
     rdk = robolink.Robolink()
     open_station(rdk, station)
-    return Cell(rdk, collisions)
+    return Cell(rdk, collisions, layout=layout)
 
 
-def reset(rdk):
+def target_centres(rdk):
+    """The cube centre of every position target of the active station, in the robot base frame."""
+    _, base = robot_and_base(rdk)
+    return {t.Name(): tuple((robomath.invH(base.PoseAbs()) * t.PoseAbs() * robomath.transl(0, 0, HOLD)).Pos())
+            for t in station_items(rdk, robolink.ITEM_TYPE_TARGET) if kind(t.Name()) in ("TRAY", "SHOW", "CAMERA",
+                                                                                           "REGRIP")}
+
+
+def reset(rdk, layout=None):
     """Put CUBE_n on TRAY_n with its first letter (face -y) to the front, and the gripper open."""
+    layout = layout or load_layout()
     robot, base = robot_and_base(rdk)
-    targets = {t.Name(): t for t in station_items(rdk, robolink.ITEM_TYPE_TARGET)}
+    centres = target_centres(rdk)
     for cube in station_items(rdk, robolink.ITEM_TYPE_OBJECT):
         if not cube.Name().startswith("CUBE_"):
             continue
         position = "TRAY_" + str(int(cube.Name().split("_")[1]))
-        x, y, _ = targets[position].Pose().Pos()
         cube.setParentStatic(rdk.ActiveStation())
-        cube.setPoseAbs(base.PoseAbs() * rest_pose(position, x, y, 0))
+        cube.setPoseAbs(base.PoseAbs() * rest_pose(position, centres[position], 0, layout))
     for gripper in station_items(rdk, robolink.ITEM_TYPE_ROBOT):
         if "2FG7" in gripper.Name():
             gripper.setJoints([OPEN_ON_CUBE])
@@ -684,32 +855,114 @@ def reset(rdk):
     robot.setJoints(robot.JointsHome())
 
 
-def camera_stand_parts():
-    """The camera stand from simple boxes (proposal): a block about 100 high, a camera body on it and a
-    lens that looks along -x at CAMERA. In the frame of the stand (middle of the block on the table)."""
-    lens_x = CAMERA_XY[0] + CUBE / 2 + 40 - STAND_X     # the lens 40 mm in front of the face it reads
-    return [
-        (box(-30, -30, 0, 30, 30, 100), [0.35, 0.35, 0.38, 1]),
-        (box(-25, -25, 100, 20, 25, 150), [0.08, 0.08, 0.08, 1]),
-        (box(lens_x, -10, CAMERA_Z - 10, -25, 10, CAMERA_Z + 10), [0.15, 0.25, 0.55, 1]),
-    ], lens_x
+def mesh_points(item):
+    """The points of an object's mesh in its own frame."""
+    points, _ = item.GetPoints(robolink.FEATURE_OBJECT_MESH)
+    return [p[:3] for p in points]
 
 
-def build(rdk, source=SOURCE_STATION, path=STATION_FILE, models=MODELS, force=False):
-    """Build the cube station from a station that holds the M0609 with the 2FG7, and save it to path.
+def position_centres(layout, tray_points, rack_points):
+    """The cube centre of every position (robot base frame), with the pockets found in the holder meshes."""
+    tray, rack = layout["tray"], layout["rack"]
+    centres = {}
+    floor = tray["z"] + tray["pocket_floor"] + CUBE / 2
+    for name, (x, y) in name_tray_pockets(tray_pockets(tray_points, tray["pocket_floor"]), tray).items():
+        centres[name] = (x, y, floor)
+    middle = rack["z"] + rack["apex_z"] + CUBE / 2 * math.sqrt(2)
+    show = name_show_pockets(rack_pockets(rack_points, rack["apex_z"]), rack, layout["operator"]["direction_deg"])
+    for name, (x, y) in show.items():
+        centres[name] = (x, y, middle)
+    centres["CAMERA"] = lens_and_hold(layout)[1]
+    pad = layout["regrip_pad"]
+    centres["REGRIP"] = (pad["x"], pad["y"], layout["table"]["top_z"] + pad["height"] + CUBE / 2)
+    return centres
 
-    The source is opened as a new station and only that copy changes: its Table, pads, letter tiles and
-    TRAY_ and KIT_ targets are removed, and the source file is never saved.
+
+SOURCE_HELP = ("It is Daryl's RoboDK station of the real cube cell (Letter_Sort_M0609.rdk), which is not in git: "
+               "get it from the SSM3 team and copy it to robodk/Cube_Cell_Daryl_source.rdk, or set source_station in "
+               "config/cube_layout.json.")
+
+
+def _bounds(points):
+    return [round(f(p[i] for p in points), 2) for i in range(3) for f in (min, max)]
+
+
+def _pockets(points, layout, part):
+    """The pockets the pocket finder gives for a holder's mesh (none for the cabinet and the camera tower)."""
+    if part == "tray":
+        return sorted((round(x, 2), round(y, 2)) for x, y in tray_pockets(points, layout["tray"]["pocket_floor"]))
+    if part == "rack":
+        return [round(x, 2) for x in rack_pockets(points, layout["rack"]["apex_z"])]
+    return []
+
+
+def plain_copy(rdk, item, layout, part):
+    """Replace an object of the source station by a plain shape with the same name, parent, pose, colour and mesh.
+
+    The object is saved to a temporary STL (in its own frame) and added again with AddShape, which stores no file
+    path, so the built station holds no path of the computer the source was made on. The bounding box and the
+    pockets of the copy must equal those of the original, else the build stops."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        stl = Path(folder) / "holder.stl"
+        try:
+            item.Save(str(stl))
+            triangles = read_stl(stl)
+        except Exception as error:  # noqa: BLE001 - any failure of RoboDK or the file stops the build plainly
+            raise CellError(f"{item.Name()} could not be saved and read as STL ({error}), so the build stopped") \
+                from None
+    if not triangles:
+        raise CellError(f"{item.Name()} gave an empty STL, so the build stopped")
+    before = mesh_points(item)
+    copy = shape(rdk, [(triangles, item.Color())], item.Name() + "_copy")
+    copy.setParent(item.Parent())
+    copy.setPose(item.Pose())
+    after = mesh_points(copy)
+    pockets_before, pockets_after = _pockets(before, layout, part), _pockets(after, layout, part)
+    if (_bounds(before) != _bounds(after) or len(pockets_before) != len(pockets_after)
+            or pockets_before != pockets_after):
+        copy.Delete()
+        raise CellError(f"the plain copy of {item.Name()} differs from the original, so the build stopped")
+    name = item.Name()
+    item.Delete()
+    copy.setName(name)
+    return copy
+
+
+def target_grip(robot, position, centre, layout):
+    """The grip a target is built with: one that passes grip_check if there is one, with the gripper straight
+    down when it can."""
+    fitting = []
+    for grip in GRIPS:
+        pose = rest_pose(position, centre, 0, layout) * grasp(grip)
+        if fingers_fit(position, pose, layout) and tilt_fits(position, pose):
+            fitting.append((not grip_check(robot, pose, layout)["ok"], -pose.VZ()[2] < 0.999, grip))
+    if not fitting:
+        raise CellError(f"no grip fits {position}")
+    return min(fitting)[2]
+
+
+def build(rdk, layout_file=LAYOUT_FILE, path=STATION_FILE, models=MODELS, force=False, source=None):
+    """Build the cube station from Daryl's station and the layout file, and save it to path.
+
+    The source station is opened as a new station and only that copy changes: his blocks go, his cabinet,
+    tray, rack and camera tower move to the poses of the layout file (his own poses, until the cell is
+    measured), and the pocket targets, the regrip pad, the camera lens and the cubes are added. The source
+    file is never saved. It is kept out of git (see SOURCE_HELP).
+
+    The four holders are copied as plain shapes (plain_copy), so the saved station keeps their meshes but not
+    the file paths of the computer they were modelled on. The pockets and the sizes of each copy are checked
+    against the original before it takes its place.
     """
-    source, path, models = Path(source), Path(path), Path(models)
+    layout = load_layout(layout_file)
+    source = Path(source) if source else ROOT / layout["source_station"]
+    path, models = Path(path), Path(models)
     if not source.exists():
-        raise CellError(f"the source station {source} is missing")
+        raise CellError(f"the source station {source} is missing. {SOURCE_HELP}")
     if path.resolve() == source.resolve():
         raise CellError("the cube station must not replace the source station")
     if path.exists() and not force:
         raise CellError(f"{path} exists already, use --force to build it again")
-    needed = ["tray_half_1", "tray_half_2", "show_rack_left", "show_rack_right"] + \
-             [f"cube_{n:02d}_{part}" for n in range(1, 13) for part in ("body", "letters")]
+    needed = [f"cube_{n:02d}_{part}" for n in range(1, layout["cubes"] + 1) for part in ("body", "letters")]
     absent = [name for name in needed if not (models / f"{name}.stl").exists()]
     if absent:
         raise CellError(f"{len(absent)} models are missing in {models}, run scripts/cube_models.py first")
@@ -722,9 +975,9 @@ def build(rdk, source=SOURCE_STATION, path=STATION_FILE, models=MODELS, force=Fa
     station.setName(STATION_NAME)
     for item in station_items(rdk):
         name = item.Name()
-        if (item.Type() == robolink.ITEM_TYPE_OBJECT and (name in ("Table", "Basket", "Apple")
-                                                          or name.startswith(("Pad_", "LETTER_")))) \
-                or (item.Type() == robolink.ITEM_TYPE_TARGET and name.startswith(("TRAY_", "KIT_"))):
+        if (item.Type() == robolink.ITEM_TYPE_OBJECT and name.lower().startswith("block_")) or \
+                (item.Type() == robolink.ITEM_TYPE_TARGET and kind(name) in ("TRAY", "SHOW", "CAMERA", "REGRIP")):
+            print("Removed", name)
             item.Delete()
     robot, base = robot_and_base(rdk)
     tool = [t for t in station_items(rdk, robolink.ITEM_TYPE_TOOL) if t.Parent() == robot][0]
@@ -736,55 +989,58 @@ def build(rdk, source=SOURCE_STATION, path=STATION_FILE, models=MODELS, force=Fa
         item.setPoseAbs(here * pose)
         return item
 
-    table = shape(rdk, [(box(300, -420, -20, 700, 420, 0), [0.75, 0.65, 0.5, 1])], "Table")
-    put(table, robomath.eye(4))
-    tray_colour, rack_colour = [0.55, 0.55, 0.58, 1], [0.92, 0.92, 0.9, 1]
-    half_h = 10.0   # a tray half runs from z -10 to 10 in its own frame
-    put(shape(rdk, [(read_stl(models / "tray_half_1.stl"), tray_colour)], "Tray_Half_1"),
-        robomath.transl(TRAY_X, -TRAY_HALF_JOIN, half_h) * robomath.rotz(math.pi / 2))
-    put(shape(rdk, [(read_stl(models / "tray_half_2.stl"), tray_colour)], "Tray_Half_2"),
-        robomath.transl(TRAY_X, TRAY_HALF_JOIN, half_h) * robomath.rotz(-math.pi / 2))
-    put(shape(rdk, [(read_stl(models / "show_rack_left.stl"), rack_colour)], "Show_Rack_Left"),
-        robomath.transl(SHOW_X, -RACK_HALF_JOIN, PLINTH_H) * robomath.rotz(math.pi / 2))
-    put(shape(rdk, [(read_stl(models / "show_rack_right.stl"), rack_colour)], "Show_Rack_Right"),
-        robomath.transl(SHOW_X, RACK_HALF_JOIN, PLINTH_H) * robomath.rotz(math.pi / 2))
-    plinth = shape(rdk, [(box(-45, -280, 0, 45, 280, PLINTH_H), [0.4, 0.4, 0.43, 1])], "Show_Plinth")
-    put(plinth, robomath.transl(SHOW_X, 0, 0))
-    parts, lens_x = camera_stand_parts()
-    put(shape(rdk, parts, "Camera_Stand"), robomath.transl(STAND_X, CAMERA_XY[1], 0))
-    lens = rdk.AddFrame("Camera_Lens", base)
-    # The frame of the lens looks along its z axis towards -x (the cube), with y down, as RoboDK cameras do
-    lens.setPose(robomath.transl(STAND_X + lens_x, CAMERA_XY[1], CAMERA_Z) * robomath.roty(-math.pi / 2)
-                 * robomath.rotz(math.pi / 2))
-    put(shape(rdk, [(box(-35, -35, 0, 35, 35, PAD_H), [0.45, 0.65, 0.9, 1])], "Regrip_Pad"),
-        robomath.transl(*REGRIP_XY, 0))
+    holders = {}
+    for part in ("table", "tray", "rack", "camera"):
+        item = find(rdk, layout[part]["object"], robolink.ITEM_TYPE_OBJECT)
+        if item is None:
+            raise CellError(f"the source station has no object {layout[part]['object']} ({part} in the layout)")
+        holders[part] = plain_copy(rdk, item, layout, part)
+    table = layout["table"]
+    table_top = max(p[2] for p in mesh_points(holders["table"]))
+    put(holders["table"], robomath.transl(table["x"], table["y"], table["top_z"] - table_top)
+        * robomath.rotz(math.radians(table["turn_deg"])))
+    for part in ("tray", "rack", "camera"):
+        h = layout[part]
+        before = robomath.invH(here) * holders[part].PoseAbs()
+        after = robomath.transl(h["x"], h["y"], h["z"]) * robomath.rotz(math.radians(h["turn_deg"]))
+        if _distance(before, after) > 0.5:
+            print(f"Moved {h['object']} to the layout pose (it differed from the source station)")
+        put(holders[part], after)
 
-    positions = {f"TRAY_{n}": tray_xy(n) for n in range(1, 13)}
-    positions.update({f"SHOW_{n}": show_xy(n) for n in range(1, 7)})
-    positions.update({"CAMERA": CAMERA_XY, "REGRIP": REGRIP_XY})
-    for name, (x, y) in positions.items():
-        g = 90 if kind(name) == "SHOW" else 0     # fingers along y in the rack, along x elsewhere (front face 0)
-        pose = rest_pose(name, x, y, 0) * grasp(g)
-        if not fingers_fit(name, pose):
-            g = 90 - g
-            pose = rest_pose(name, x, y, 0) * grasp(g)
+    pad = layout["regrip_pad"]
+    half = pad["size"] / 2
+    put(shape(rdk, [(box(-half, -half, 0, half, half, pad["height"]), [0.45, 0.65, 0.9, 1])], PAD_NAME),
+        robomath.transl(pad["x"], pad["y"], table["top_z"]))
+    lens, _ = lens_and_hold(layout)
+    side = math.atan2(SIDES[layout["camera"]["lens_side"]][1], SIDES[layout["camera"]["lens_side"]][0])
+    facing = robomath.transl(*lens) * robomath.rotz(side)       # x points away from the tower, to the cube
+    put(shape(rdk, [(box(0, -20, -15, 20, 20, 15), [0.08, 0.08, 0.08, 1])], CAMERA_BODY), facing)
+    lens_frame = rdk.AddFrame(LENS_NAME, base)
+    # The frame of the lens looks along its z axis towards the cube, as RoboDK cameras do
+    lens_frame.setPose(facing * robomath.roty(math.pi / 2) * robomath.rotz(math.pi / 2))
+
+    centres = position_centres(layout, mesh_points(holders["tray"]), mesh_points(holders["rack"]))
+    for name, centre in centres.items():
+        if kind(name) == "TRAY" and int(name.split("_")[1]) > layout["cubes"]:
+            continue      # no target for a pocket the layout does not use, so the Cell does not know it
+        grip = target_grip(robot, name, centre, layout)
+        pose = rest_pose(name, centre, 0, layout) * grasp(grip)
         target = rdk.AddTarget(name, base, robot)
         target.setPose(pose)
-        for check in (pose, robomath.transl(0, 0, APPROACH) * pose):
-            joints = robot.SolveIK(check, ik_seed(x, y), robot.PoseTool(), robot.PoseFrame()).list()
-            if len(joints) < 6:
-                print(f"Warning: {name} may be out of reach")
+        check = grip_check(robot, pose, layout)
+        if not check["ok"]:
+            print(f"Warning: {name} does not pass the reach check with its target grip, "
+                  f"see python scripts/cube_reach.py")
     home = rdk.AddTarget("HOME", base, robot)
     home.setAsJointTarget()
     home.setJoints(robot.JointsHome())
 
-    for n in range(1, 13):
+    for n in range(1, layout["cubes"] + 1):
         body = read_stl(models / f"cube_{n:02d}_body.stl")
         letters = read_stl(models / f"cube_{n:02d}_letters.stl")
         cube = shape(rdk, [(body, BLUE), (letters, WHITE)], CUBE_NAME.format(n))
-        x, y = positions[f"TRAY_{n}"]
-        put(cube, rest_pose(f"TRAY_{n}", x, y, 0))
-    reset(rdk)
+        put(cube, rest_pose(f"TRAY_{n}", centres[f"TRAY_{n}"], 0, layout))
+    reset(rdk, layout)
     hide_axes(rdk)
     rdk.Save(str(path), station)
     print("Saved", path)
@@ -792,17 +1048,19 @@ def build(rdk, source=SOURCE_STATION, path=STATION_FILE, models=MODELS, force=Fa
 
 
 def main():
-    parser = argparse.ArgumentParser(description="The cube cell in RoboDK: build the station or reset the cubes.")
-    parser.add_argument("--build", action="store_true", help="build robodk/Cube_Word_M0609.rdk")
-    parser.add_argument("--source", default=str(SOURCE_STATION), help="for --build: a station with the M0609 and "
-                                                                     "the 2FG7 (default the letter station, only read)")
+    parser = argparse.ArgumentParser(description="The cube cell in RoboDK: build the station or reset the cubes.",
+                                     usage="python -m ssm3.robodk_cubes (--build [--force] | --reset)")
+    parser.add_argument("--build", action="store_true", help="build robodk/Cube_Word_M0609.rdk from the layout file "
+                                                             "and the station it names (only read)")
+    parser.add_argument("--layout", default=str(LAYOUT_FILE), help="for --build: the layout file "
+                                                                   "(default config/cube_layout.json)")
     parser.add_argument("--models", default=str(MODELS), help="for --build: the STL folder of scripts/cube_models.py")
-    parser.add_argument("--force", action="store_true", help="for --build: replace an earlier cube station")
+    parser.add_argument("--force", action="store_true", help="optional, for --build: replace an existing station")
     parser.add_argument("--reset", action="store_true", help="put CUBE_n back on TRAY_n, first letter to the front")
     args = parser.parse_args()
     rdk = robolink.Robolink()
     if args.build:
-        build(rdk, args.source, STATION_FILE, args.models, args.force)
+        build(rdk, args.layout, STATION_FILE, args.models, args.force)
     elif args.reset:
         open_station(rdk)
         reset(rdk)

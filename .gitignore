@@ -43,7 +43,11 @@ study_logs/
 # Programs written for the RoboDK letter cell (scripts/robodk_run.py)
 robodk/programs/
 
-# The cube cell (proposal): the 3D models of the other project group, used with their permission, are not
-# published here until the owner confirms it. The station holds the meshes too, so it stays out as well.
-robodk/models/
-robodk/Cube_Word_M0609.rdk
+# Daryl's station of the real cube cell, only read by a rebuild of the cube station (see README)
+robodk/Cube_Cell_Daryl_source.rdk
+
+# Holder STLs of scripts/cube_models.py that the build no longer uses and that are not published
+robodk/models/cubes/tray_half_1.stl
+robodk/models/cubes/tray_half_2.stl
+robodk/models/cubes/show_rack_left.stl
+robodk/models/cubes/show_rack_right.stl

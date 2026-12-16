@@ -1,23 +1,26 @@
 """Run the cube cell in RoboDK: scan the tray, then make a word in the show rack (proposal of 15 December 2026).
 
-With RoboDK open, this opens robodk/Cube_Word_M0609.rdk (python -m ssm3.robodk_cubes --build makes
-it), scans every cube in the tray with the simulated camera and then runs the demo plan for the word
-STRING: S from CUBE_05, T from CUBE_08, R from CUBE_09, I from CUBE_11, N from CUBE_10 and G from
-CUBE_02, into SHOW_1 to SHOW_6. With --plan it runs a plan file instead, a JSON list of steps of the
-cube library of ssm3.cubes:
+With RoboDK open, this opens robodk/Cube_Word_M0609.rdk (python -m ssm3.robodk_cubes --build --force
+rebuilds it after a change of config/cube_layout.json, from Daryl's station Letter_Sort_M0609.rdk of the
+cube cell, which is not in git: get it from the SSM3 team and copy it to
+robodk/Cube_Cell_Daryl_source.rdk), scans every cube in the tray with the simulated camera and then runs
+the demo plan for the word STRING: S from CUBE_05, T from CUBE_08, R from CUBE_09, I from CUBE_11, N
+from CUBE_10 and G from CUBE_02, into SHOW_1 to SHOW_6. With --plan it runs a plan file instead, a JSON
+list of steps of the cube library of ssm3.cubes:
     {"function": "pick", "args": {"cube": "CUBE_05", "source": "TRAY_5"}}
     {"function": "place", "args": {"cube": "CUBE_05", "slot": "SHOW_1", "letter": "S"}}
 place turns the cube so that letter faces the operator (no letter keeps the front letter).
 
-Before the robot makes any move of the plan, the whole plan is checked outside the model (DD3, FR5)
-with ssm3.cubes.check, on the cube state built from the station (which cube stands where and which
-letter faces the operator) and the letters of the scan, against config/capability_cubes.json. The
-demo is also checked against the target STRING in the show rack. On a reject or an ask nothing of
-the plan moves. Without the scan no letter of a cube is known, so a place with a letter is refused
-(NOT_SCANNED). The turns of a place are worked out from the scanned letters. The robot side then
-checks every call once more against the station before the robot moves. No language model and no
-API key take part. The models are the 3D models of the other project group, used with their
-permission.
+Before the robot makes any move of the plan, the whole plan is checked outside the model (DD3, FR5) with
+ssm3.cubes.check, on the cube state built from the station (which cube stands where and which letter
+faces the operator) and the letters of the scan, against config/capability_cubes.json narrowed to the
+cell in RoboDK (cell_capability: only the tray pockets the layout uses and the cubes in the station, so
+with Daryl's positions TRAY_12 and CUBE_12 are unknown to the check). The demo is also checked against
+the target STRING in the show rack. On a reject or an ask nothing of the plan moves. Without the scan no
+letter of a cube is known, so a place with a letter is refused (NOT_SCANNED). The turns of a place are
+worked out from the scanned letters. The robot side then checks every call once more against the station
+before the robot moves. No language model and no API key take part. The models are the 3D models of the
+other project group, used with their permission.
 
     python scripts/cube_robodk_run.py --reset                  reset the cubes, scan, then STRING
     python scripts/cube_robodk_run.py --plan plan.json         scan, then check and run a plan file
@@ -26,6 +29,7 @@ robodk is imported only in main, so the tests can use the rest of this file with
 """
 
 import argparse
+import copy
 import json
 import re
 import sys
@@ -36,6 +40,7 @@ sys.path.insert(0, str(REPO / "src"))
 
 from ssm3 import cubes  # noqa: E402
 from ssm3.capability import load_capability  # noqa: E402
+from ssm3.cube_layout import unused_pocket  # noqa: E402
 
 CAPABILITY = REPO / "config" / "capability_cubes.json"
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -81,6 +86,26 @@ def read_plan(path):
         if letter is not None and not (isinstance(letter, str) and len(letter) == 1 and "A" <= letter <= "Z"):
             raise PlanError(f"step {number} has the letter {letter!r}, not one capital letter")
     return plan
+
+
+def cell_capability(capability, cell):
+    """The capability file narrowed to the cell in RoboDK, so the check refuses what the cell cannot do.
+
+    The slots keep only the positions the station has and, of the tray, only TRAY_1 to TRAY_n with n the number
+    of cubes in config/cube_layout.json (cell.used_pockets). The parts keep only the cubes in the station. The
+    simulation of scripts/cube_run.py keeps the whole file with 12 cubes.
+    """
+    narrowed = copy.deepcopy(capability)
+
+    def used(slot):
+        return slot in cell.at and not unused_pocket(slot, cell.used_pockets)
+
+    narrowed["positions"]["slots"] = [slot for slot in capability["positions"]["slots"] if used(slot)]
+    narrowed["parts"] = {cube: value for cube, value in capability["parts"].items() if cube in cell.front}
+    words = (narrowed.get("vocabulary") or {}).get("parts")
+    if isinstance(words, dict):
+        narrowed["vocabulary"]["parts"] = {cube: value for cube, value in words.items() if cube in narrowed["parts"]}
+    return narrowed
 
 
 def cube_state(cell, scanned, capability):
@@ -178,7 +203,7 @@ def run_cell(cell, args, plan=None, capability=None):
     cell is a robodk_cubes.Cell, or in the tests a fake with the same calls. The plan is the --plan file, else the
     STRING demo. Nothing of the plan moves unless ssm3.cubes.check answers run (PlanError otherwise).
     """
-    capability = capability or load_capability(CAPABILITY)
+    capability = cell_capability(capability or load_capability(CAPABILITY), cell)
     scanned = {}
     if not args.no_scan:
         print("Scan:")

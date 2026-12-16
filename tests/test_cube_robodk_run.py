@@ -36,13 +36,16 @@ def capability():
 
 class FakeCubeCell:
     """The calls of robodk_cubes.Cell that the script uses, on a dict of positions. CUBE_n stands on TRAY_n with face
-    0 to the front, the show rack and REGRIP are empty. misread maps a cube to the letters the camera reads."""
+    0 to the front, the show rack and REGRIP are empty. misread maps a cube to the letters the camera reads. cubes is
+    the number of cubes in the layout (used_pockets), and pockets the number of TRAY_ targets in the station, which
+    is the same in a station built from the layout and more in an older one."""
 
-    def __init__(self, misread=None):
+    def __init__(self, misread=None, cubes=12, pockets=None):
         self.letters = load_cube_letters()
-        self.at = {f"TRAY_{n}": f"CUBE_{n:02d}" for n in range(1, 13)}
+        self.used_pockets = cubes
+        self.at = {f"TRAY_{n}": f"CUBE_{n:02d}" if n <= cubes else None for n in range(1, (pockets or cubes) + 1)}
         self.at.update({f"SHOW_{n}": None for n in range(1, 7)}, REGRIP=None)
-        self.front = {cube: 0 for cube in self.letters}
+        self.front = {f"CUBE_{n:02d}": 0 for n in range(1, cubes + 1)}
         self.holding = None
         self.misread = misread or {}
         self.calls = []
@@ -243,3 +246,51 @@ def test_only_the_scan_runs_with_no_demo(capability):
 def test_parse_args_gives_the_options_run_cell_reads():
     args = options("--no-scan", "--plan", "p.json")
     assert isinstance(args, argparse.Namespace) and args.no_scan and args.plan == "p.json" and not args.no_demo
+
+
+# A layout with fewer cubes than the capability file (Daryl's positions: 11, TRAY_12 unused)
+
+def into_tray_12(tmp_path):
+    return script.read_plan(write_plan(tmp_path, [
+        {"function": "pick", "args": {"cube": "CUBE_01", "source": "TRAY_1"}},
+        {"function": "place", "args": {"cube": "CUBE_01", "slot": "TRAY_12"}}]))
+
+
+def test_the_capability_is_narrowed_to_the_pockets_and_cubes_of_the_layout(capability):
+    narrowed = script.cell_capability(capability, FakeCubeCell(cubes=11, pockets=12))
+    assert "TRAY_11" in narrowed["positions"]["slots"] and "TRAY_12" not in narrowed["positions"]["slots"]
+    assert "SHOW_6" in narrowed["positions"]["slots"]
+    assert "CUBE_11" in narrowed["parts"] and "CUBE_12" not in narrowed["parts"]
+    assert "CUBE_12" not in narrowed["vocabulary"]["parts"]
+    assert "TRAY_12" in capability["positions"]["slots"] and "CUBE_12" in capability["parts"]   # the file is kept
+
+
+def test_a_place_into_an_unused_pocket_is_refused_before_anything_moves(tmp_path, capability, capsys):
+    cell = FakeCubeCell(cubes=11)                 # a station built with 11 cubes has no TRAY_12 target
+    assert script.run_cell(cell, options("--no-scan"), into_tray_12(tmp_path), capability) == 1
+    assert cell.moves() == []
+    assert "Not run, nothing of the plan moved" in capsys.readouterr().out
+
+
+def test_an_unused_pocket_is_refused_also_when_an_older_station_has_its_target(tmp_path, capability, capsys):
+    cell = FakeCubeCell(cubes=11, pockets=12)     # a station built before the layout had 11 cubes
+    assert script.run_cell(cell, options("--no-scan"), into_tray_12(tmp_path), capability) == 1
+    assert cell.moves() == []
+    assert "Not run, nothing of the plan moved" in capsys.readouterr().out
+
+
+def test_a_cube_that_is_not_in_the_station_is_refused(tmp_path, capability, capsys):
+    plan = script.read_plan(write_plan(tmp_path, [
+        {"function": "pick", "args": {"cube": "CUBE_12", "source": "TRAY_11"}},
+        {"function": "place", "args": {"cube": "CUBE_12", "slot": "SHOW_1"}}]))
+    cell = FakeCubeCell(cubes=11)
+    assert script.run_cell(cell, options("--no-scan"), plan, capability) == 1
+    assert cell.moves() == []
+    # Without the narrowing the checker would answer PART_MISSING (CUBE_12 is not at TRAY_11) instead
+    assert "UNKNOWN_PART: CUBE_12 is not a known cube" in capsys.readouterr().out
+
+
+def test_the_string_demo_runs_with_eleven_cubes(capability):
+    cell = FakeCubeCell(cubes=11)
+    assert script.run_cell(cell, options(), capability=capability) == 0
+    assert cell.show_word() == "STRING" and len([c for c in cell.calls if c[0] == "scan"]) == 11

@@ -1,9 +1,11 @@
 """Convert the 3MF models of the cube cell to binary STL for RoboDK (proposal of 15 December 2026).
 
 The cubes, the storage tray and the show rack are the 3D models of the other project group, used
-with their permission. They are not published in this repository until the owner confirms that
-the other group agrees: the STL files go to robodk/models/cubes/, which is in .gitignore, and so is
-the station built from them (robodk/Cube_Word_M0609.rdk), because a RoboDK station holds its meshes.
+with their permission. The STL files go to robodk/models/cubes/. The cube STL files are in the
+repository, and the station (robodk/Cube_Word_M0609.rdk) holds these cube models plus Daryl's own
+conversions of the tray, the show rack, the camera block and the cabinet. The tray halves and the
+show-rack halves are no longer used by the build and are kept out of git. The models remain the work
+of that group and are not covered by the MIT licence of this repository (robodk/models/cubes/MODELS.md).
 
 The script reads, from the folder given with --source:
     blokjes_prusa_3mf/blokje_NN_<LETTERS>_prusa.3mf   twelve cubes, one object each, with the volume
